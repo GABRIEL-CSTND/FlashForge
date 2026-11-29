@@ -8,6 +8,11 @@ Notable changes to FlashForge, newest first. Issue and PR numbers refer to
 Changes merged into `dev` after the 2026-11-16 release go here, and reach the live site
 with the next release of `dev` to `main`.
 
+### Security
+
+- **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
+  limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
+
 ### Fixed
 
 - **Removed ownerless study sets and scoped set access strictly to owners, classes and admins (#131):**
@@ -16,6 +21,9 @@ with the next release of `dev` to `main`.
   `flashcard_sets.user_id` is now `NOT NULL`, the `"Sets are viewable by owner or anon-created"`
   policy is replaced by `"Sets are viewable by owner"`, and `study_set_source()` and
   `lib/attempts.ts` no longer grant access to ownerless sets.
+- **Upgraded Next.js to 16.4.6 (#127):** upgraded `next` and `eslint-config-next` from
+  16.3.3 to 16.4.6, resolving all 17 published `next` security advisories (`npm audit`
+  now reports nothing for `next`).
 - **One Read aloud switch (#117):** the study desk had a Read aloud button and a separate
   Auto switch that did nearly the same thing, which confused people. They're now one brass
   **Read aloud** switch: turning it on reads the card on screen straight away, then each
@@ -31,6 +39,7 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Forward-only assessments (#102).** Teachers can turn off **Allow going back** for a class assignment or quiz. Students see the setting before opening the assessment and move through cards in order.
 - **Previous card during study (#101).** Review earlier flashcards in Flip or Type mode
   and earlier quiz questions. Previously recorded answers and scores are preserved when you resume.
 - **Student notification bell for teacher posts (#110):** signed-in students get a bell on

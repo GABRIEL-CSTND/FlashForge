@@ -935,6 +935,13 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   became one: `private.teaches_student_in_assignment()` skips materials, so RLS hides them
   too. Making a graded item a material asks first; making it an assignment or quiz again
   brings its scores back.
+- **Forward-only assessments (#102).** `assignments.allow_back` defaults to `true`.
+  Teachers choose the setting when posting an assignment or quiz and can update it
+  on the class page. When the study page opens a class link, it reads the assignment
+  through Supabase RLS using the item and set IDs. It verifies the category before
+  loading the desk. The desk reads the setting when it opens. In a forward-only
+  assessment, the flashcard mode stays fixed after the first advance. Learning materials
+  allow review, and changing an item back to a graded category restores its setting.
 
 ### Student notifications (#110)
 
@@ -1312,7 +1319,7 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `class_members` | `class_id` → `classes` (cascade), `student_id` → `auth.users` (cascade), `joined_at` | Primary key (`class_id`, `student_id`); indexed on `student_id` |
 | `class_files` | `id`, `class_id` → `classes` (cascade), `name` (1–200 chars, a supported file type), `content_base64`, `size_bytes` (generated, 1 byte to 4 MB), `created_at` | Files a teacher posts to a class (#112). The class's teacher posts and removes them; its members and the teacher read them. Up to 50 MB a teacher and 100 MB in all (`private.class_file_room()`). Indexed on (`class_id`, `created_at`, `id`) |
 | `class_join_failures` | `id`, `user_id` → `auth.users` (cascade), `attempted_at` | Wrong join codes for the rate limit; indexed on (`user_id`, `attempted_at`); old rows are deleted as new ones arrive |
-| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
+| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `allow_back` (defaults to `true` and controls whether students may go back during an assignment or quiz, #102), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
 | `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
 | `guide_history` | `id`, `user_id` → `auth.users` (cascade), `title`, `study_type`, `source_filename`, `source_credit` (jsonb `{ name, url }` for a web page or Wikipedia article), `items` (jsonb: the cards as generated, quotes included), `item_count` (generated from `items`), `set_id` → `flashcard_sets` (set null), `created_at` | History: one row per guide a signed-in user generated. `items` must be a non-empty array. Indexed on (`user_id`, `created_at`) and `set_id` |
 | `guide_source_files` | `id`, `user_id` → `auth.users` (cascade), `history_id` → `guide_history` (set null, unique), `set_id` → `flashcard_sets` (set null, unique), `name`, `kind` (`pdf`, `pdf-text`, `docx`, `pptx`, `txt`, `jpeg`, `png`, `webp`), `content_base64` (up to 4 MB of file), `size_bytes` (generated) | The file a guide was made from (#111): one row for its History entry and the set it was saved as, deleted when neither is left. Owners read their own; only the server adds them. Up to 25 MB a user and 150 MB in all (`private.source_file_room()`). Indexed on `user_id` |
@@ -1321,6 +1328,13 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `attempts` | `id` (made by the browser), `user_id` → `auth.users` (cascade), `set_id` → `flashcard_sets` (cascade), `assignment_id` → `assignments` (set null), `study_type`, `mode` (null, or `type` / `match` for flashcards, #66, #67), `score`, `total`, `answers` (jsonb), `completed_at` | One row per finished study session (#57). `total > 0` and `0 ≤ score ≤ total`. Indexed on (`user_id`, `set_id`, `completed_at`) and on `assignment_id` |
 
 ## 4. Security model
+
+**Browser response headers (#130).** `next.config.ts` applies these to every route.
+`frame-ancestors 'none'` and `X-Frame-Options: DENY` prevent pages from being embedded in frames.
+`X-Content-Type-Options: nosniff` makes browsers respect declared content types.
+`Referrer-Policy: strict-origin-when-cross-origin` sends only the origin on cross-origin HTTPS requests
+and omits the referrer when going from HTTPS to HTTP. `Permissions-Policy` disables camera, microphone
+and geolocation access. Photo uploads use the file picker.
 
 **Web links (#74)** make the server fetch an address a user typed, so
 `lib/web-page.ts` guards against server-side request forgery:
@@ -1472,6 +1486,13 @@ to making a deck.
 
 ## Known limitations
 
+- **Forward-only assessments (#102)** are enforced by the study page in the browser.
+  Students can open the plain set link (`/sets/<id>` without `?assignment=`) to
+  practice with **Previous** available. They can also select **Exit** before
+  finishing and reopen the assignment or quiz from the start. Enforcing
+  forward-only navigation across sessions would require the server to track each
+  student's place in the assessment.
+
 - **Free-tier AI quota:** about 20 requests a day on `gemini-3.5-flash`, shared by
   everyone. The backups help, but a paid tier is being discussed in #45.
 - **Live games (#26) end when the host's page closes** (players see *We lost the host*
@@ -1521,12 +1542,9 @@ to making a deck.
 - **The join-code guessing limit is per account** (10 wrong codes per 15 minutes).
   Someone with many Google accounts could guess faster. With about 887 million possible
   codes, that's still impractical, and #63 will add wider rate limits.
-- **Open dependency advisories** (`npm audit`, 2026-10-20):
-  - **`next` 16.3.3** (used by the live site) has published advisories. They include a
-    critical remote-code-execution bug in `next/og` and a high-severity SSRF in image
-    optimization. FlashForge doesn't use `next/og`, `next/image` or an `images`
-    config, so it's likely not exploitable, but the fix is to upgrade to **16.3.8**
-    (along with `eslint-config-next`). This hasn't been done yet.
+- **Open dependency advisories** (`npm audit`, 2026-11-28):
+  - **`next` and `eslint-config-next` are on 16.4.6** (#127), which resolves all 17
+    published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`).
   - **Dev tools only:** `vitest` 3.2.7 still pulls in `tinypool` and `@vitest/mocker`
     advisories, and `eslint-config-next` pulls in `fast-glob`, `micromatch` and
     `braces` advisories. These only matter if someone controls our test or lint config,
