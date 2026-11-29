@@ -239,7 +239,7 @@ export default function GuidePage() {
           <div className="paper rounded-lg p-3.5 space-y-1 border border-ink/10">
             <h3 className="font-medium text-sm text-ink">✏️ Pencil (Edit Cards)</h3>
             <p className="text-xs text-muted leading-relaxed">
-              Click the pencil icon on the desk to open the Card Editor. You can modify questions and answers, add new cards, remove cards, or reorder them.
+              Click the pencil icon on the desk to open the Card Editor. You can modify questions and answers, add new cards, remove cards, or reorder them under <strong>All cards</strong>, or switch to the <strong>Enter cards</strong> tab to type and save new cards back-to-back without leaving the form.
             </p>
           </div>
 

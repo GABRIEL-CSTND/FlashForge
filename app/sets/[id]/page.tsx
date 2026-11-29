@@ -232,7 +232,7 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
         setEditingCards(false);
       }
       setViewerVersion((v) => v + 1);
-      return { ok: true };
+      return { ok: true, cards: saved };
     } catch {
       return { ok: false, error: 'Could not reach the server. Check your connection and try again.', cardIndex: null };
     }

@@ -676,11 +676,14 @@ part) and Gemma (no streaming) are sent whole.
   what's written there and drops the quote of a card whose question or answer changes.
   See "Sharing source material with a class" below.
 
-### Editing a saved study set (#55)
+### Editing a saved study set (#55, #105)
 
 - The set's owner sees **Edit cards** (the pencil on the desk) on `/sets/[id]`. `components/CardEditor.tsx`
-  lets them change questions and answers, delete cards, add cards (up to 50) and reorder
-  them. For multiple choice they edit the 4 choices and pick the correct one with a radio
+  has two tabs: **All cards**, which lets them change questions and answers, delete cards,
+  add cards (up to 50) and reorder them, and **Enter cards** (#105), which saves new cards
+  one at a time while keeping the form open and focused for the next card (building each
+  request from the last saved cards plus the new one so any unsaved edits in *All cards*
+  stay unsaved). For multiple choice they edit the 4 choices and pick the correct one with a radio
   button. Cancel asks first if anything changed.
 - **Saving is all at once.** `PUT /api/sets/[id]/cards` gets the whole list in display
   order: cards with an `id` are kept and updated, cards without one are new, and the

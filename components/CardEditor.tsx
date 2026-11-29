@@ -33,7 +33,9 @@ export interface CardPayload {
   explanation?: string;
 }
 
-export type SaveResult = { ok: true } | { ok: false; error: string; cardIndex: number | null };
+export type SaveResult =
+  | { ok: true; cards?: EditableCard[] }
+  | { ok: false; error: string; cardIndex: number | null };
 
 export interface SaveOptions {
   keepOpen?: boolean;
@@ -131,7 +133,7 @@ export default function CardEditor({
 }: CardEditorProps) {
   const initial = useMemo(() => cards.map((c) => toDraft(c, studyType)), [cards, studyType]);
   const [drafts, setDrafts] = useState<DraftCard[]>(initial);
-  const [savedSnapshot, setSavedSnapshot] = useState<string>(() => JSON.stringify(initial.map(toPayload)));
+  const [savedDrafts, setSavedDrafts] = useState<DraftCard[]>(initial);
   const [activeTab, setActiveTab] = useState<CardEditorTab>(initialTab);
   const [entryKind, setEntryKind] = useState<CardKind>(() => kindFor(studyType, null));
   const [entryQuestion, setEntryQuestion] = useState('');
@@ -147,6 +149,7 @@ export default function CardEditor({
 
   const isMixed = studyType === 'mixed';
   const payload = drafts.map(toPayload);
+  const savedSnapshot = useMemo(() => JSON.stringify(savedDrafts.map(toPayload)), [savedDrafts]);
   const dirty = JSON.stringify(payload) !== savedSnapshot;
 
   const update = (key: string, patch: Partial<DraftCard>) =>
@@ -174,8 +177,16 @@ export default function CardEditor({
     setSavedConfirmation(null);
     try {
       const result = await onSave(payload);
-      if (!result.ok) setError({ message: result.error, cardIndex: result.cardIndex });
-      else setSavedSnapshot(JSON.stringify(payload));
+      if (!result.ok) {
+        setError({ message: result.error, cardIndex: result.cardIndex });
+      } else {
+        const nextDrafts = drafts.map((d, i) => ({
+          ...d,
+          id: result.cards?.[i]?.id ?? d.id,
+        }));
+        setDrafts(nextDrafts);
+        setSavedDrafts(nextDrafts);
+      }
     } finally {
       setSaving(false);
     }
@@ -184,6 +195,8 @@ export default function CardEditor({
   // Seamless back-to-back card entry (#105): validates and saves the newly
   // entered card while keeping the active tab locked on "Enter cards", resets
   // the inputs, returns focus to the first field, and shows "Card saved!".
+  // Builds the request from the last saved cards plus the new one so any
+  // unsaved edits in the "All cards" tab stay unsaved and Cancel still discards them.
   const handleQuickAddCard = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (saving) return;
@@ -198,9 +211,9 @@ export default function CardEditor({
       correctIndex: entryCorrectIndex,
       explanation: entryExplanation,
     };
-    const nextDrafts = [...drafts, newDraft];
-    const nextPayload = nextDrafts.map(toPayload);
-    const checked = validateCards(nextPayload, studyType);
+    const requestDrafts = [...savedDrafts, newDraft];
+    const requestPayload = requestDrafts.map(toPayload);
+    const checked = validateCards(requestPayload, studyType);
     if (!checked.ok) {
       setError({ message: checked.error, cardIndex: null });
       setSavedConfirmation(null);
@@ -211,13 +224,18 @@ export default function CardEditor({
     setError(null);
     setSavedConfirmation(null);
     try {
-      const result = await onSave(nextPayload, { keepOpen: true });
+      const result = await onSave(requestPayload, { keepOpen: true });
       if (!result.ok) {
         setError({ message: result.error, cardIndex: null });
         return;
       }
-      setDrafts(nextDrafts);
-      setSavedSnapshot(JSON.stringify(nextPayload));
+      const nextSavedDrafts = requestDrafts.map((d, i) => ({
+        ...d,
+        id: result.cards?.[i]?.id ?? d.id,
+      }));
+      const savedNewDraft = nextSavedDrafts[nextSavedDrafts.length - 1];
+      setSavedDrafts(nextSavedDrafts);
+      setDrafts((prev) => [...prev, savedNewDraft]);
       setEntryQuestion('');
       setEntryAnswer('');
       setEntryExplanation('');
@@ -466,7 +484,7 @@ export default function CardEditor({
               </button>
               <button
                 type="submit"
-                disabled={saving || drafts.length >= CARD_LIMITS.maxCards}
+                disabled={saving || Math.max(drafts.length, savedDrafts.length) >= CARD_LIMITS.maxCards}
                 className="btn btn-primary"
               >
                 {saving ? 'Saving...' : 'Save card'}
@@ -475,8 +493,12 @@ export default function CardEditor({
           </form>
         </section>
       ) : (
-        <>
-
+        <section
+          id={`${idBase}-panel-edit`}
+          role="tabpanel"
+          aria-labelledby={`${idBase}-tab-edit`}
+          className="space-y-6"
+        >
       <ol className="space-y-4">
         {drafts.map((d, i) => {
           const label = `Card ${i + 1}`;
@@ -685,7 +707,7 @@ export default function CardEditor({
           {saving ? 'Saving...' : 'Save changes'}
         </button>
       </div>
-        </>
+        </section>
       )}
     </main>
   );
