@@ -1112,7 +1112,7 @@ describe('cards that arrive while studying', () => {
 });
 
 describe('Got it and Missed it pile card previews and modal (#149)', () => {
-  it('renders the top card answer text directly on non-empty Got it and Missed it piles and updates as new cards land', () => {
+  it('renders only the top card answer text directly on non-empty Got it and Missed it piles with pointer-events none, and updates as new cards land', () => {
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
 
     // Before sorting any cards, neither pile has a top card preview
@@ -1122,22 +1122,23 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     // Sort card 1 ("Fluid inside the chloroplast" -> "Stroma") into Got it
     sortTo('Got it');
     const gotTop1 = screen.getByTestId('pile-top-card-got');
-    expect(gotTop1.textContent).toContain('Stroma');
+    expect(gotTop1.textContent).toBe('Stroma');
+    expect(gotTop1.closest('.desk-card')?.getAttribute('style')).toContain('pointer-events: none');
     expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
 
     // Sort card 2 ("Enzyme that fixes CO2" -> "RuBisCO") into Missed it
     sortTo('Missed it');
-    expect(screen.getByTestId('pile-top-card-got').textContent).toContain('Stroma');
-    expect(screen.getByTestId('pile-top-card-missed').textContent).toContain('RuBisCO');
+    expect(screen.getByTestId('pile-top-card-got').textContent).toBe('Stroma');
+    expect(screen.getByTestId('pile-top-card-missed').textContent).toBe('RuBisCO');
 
     // Sort card 3 ("Pigment that absorbs light" -> "Chlorophyll") into Got it;
     // the top card on Got it now displays "Chlorophyll"
     sortTo('Got it');
-    expect(screen.getByTestId('pile-top-card-got').textContent).toContain('Chlorophyll');
-    expect(screen.getByTestId('pile-top-card-missed').textContent).toContain('RuBisCO');
+    expect(screen.getByTestId('pile-top-card-got').textContent).toBe('Chlorophyll');
+    expect(screen.getByTestId('pile-top-card-missed').textContent).toBe('RuBisCO');
   });
 
-  it('opens a themed modal listing all sorted cards (question and answer) when clicking either pile stack or top card', () => {
+  it('opens a native modal dialog from the View buttons, keeps focus inside on Tab, and returns focus to the View button on close', () => {
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
 
     // Sort card 1 and card 3 into Got it, card 2 into Missed it
@@ -1145,10 +1146,18 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     sortTo('Missed it');
     sortTo('Got it');
 
-    // Clicking the Got it pile top card opens the Got it modal with all 2 sorted cards
-    fireEvent.click(screen.getByTestId('pile-top-card-got'));
+    // Clicking the View Got it pile button opens the Got it modal with all 2 sorted cards
+    const viewGotBtn = screen.getByRole('button', { name: 'View Got it pile (2 cards)' });
+    fireEvent.click(viewGotBtn);
     const gotDialog = screen.getByRole('dialog', { name: 'Got it pile' });
-    expect(gotDialog).toBeTruthy();
+    expect(gotDialog.tagName).toBe('DIALOG');
+    const closeBtn = within(gotDialog).getByRole('button', { name: 'Close pile cards' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Tab keeps focus inside the dialog
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
     const gotItems = within(gotDialog).getAllByRole('listitem');
     expect(gotItems).toHaveLength(2);
     expect(gotItems[0].textContent).toContain('Fluid inside the chloroplast');
@@ -1156,12 +1165,14 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     expect(gotItems[1].textContent).toContain('Pigment that absorbs light');
     expect(gotItems[1].textContent).toContain('Chlorophyll');
 
-    // Close via the Close button
-    fireEvent.click(within(gotDialog).getByRole('button', { name: 'Close pile cards' }));
+    // Close via the Close button: focus moves back to the View button that opened it
+    fireEvent.click(closeBtn);
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewGotBtn);
 
-    // Clicking the Missed it pile header button opens the Missed it modal with its sorted card
-    fireEvent.click(screen.getByRole('button', { name: 'View Missed it pile (1 card)' }));
+    // Clicking the Missed it pile View button opens the Missed it modal with its sorted card
+    const viewMissedBtn = screen.getByRole('button', { name: 'View Missed it pile (1 card)' });
+    fireEvent.click(viewMissedBtn);
     const missedDialog = screen.getByRole('dialog', { name: 'Missed it pile' });
     expect(missedDialog).toBeTruthy();
     const missedItems = within(missedDialog).getAllByRole('listitem');
@@ -1169,8 +1180,16 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     expect(missedItems[0].textContent).toContain('Enzyme that fixes CO2');
     expect(missedItems[0].textContent).toContain('RuBisCO');
 
-    // Pressing Escape closes the modal
+    // Pressing Escape closes the modal and returns focus to the Missed it View button
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewMissedBtn);
+  });
+
+  it('hides the pile View buttons during forward-only assessments (allowBack=false, #102)', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} allowBack={false} />);
+    sortTo('Got it');
+    expect(screen.queryByTestId('view-pile-got')).toBeNull();
+    expect(screen.queryByTestId('view-pile-missed')).toBeNull();
   });
 });

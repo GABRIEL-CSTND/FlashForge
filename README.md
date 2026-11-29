@@ -134,6 +134,7 @@ app/
 components/
   StudyViewer.tsx       Study screen: flashcards and quizzes, each on its own desk; reports each finish
   study/FlashcardDesk.tsx  Flashcards on the desk: deck, card, Got it / Missed it piles, Flip / Type / Match, read aloud
+  study/PileModal.tsx   Modal dialog listing the cards sorted into the Got it or Missed it pile (#149)
   study/MatchBoard.tsx  One Match round: clue and term slips paired in colours, checked on Submit Answers (green when right, red pencil when wrong)
   study/QuizDesk.tsx    Quizzes on the desk: question card, Right / Wrong piles, a card for each part, score by part
   study/AnswerSlips.tsx A quiz question's answers as paper slips (A–D, or True and False)

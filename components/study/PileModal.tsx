@@ -17,38 +17,81 @@ export interface PileModalProps {
 
 export default function PileModal({ pile, entries, totalCount, onClose }: PileModalProps) {
   const titleId = useId();
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   const isGot = pile === 'got';
   const pileName = isGot ? 'Got it' : 'Missed it';
   const countLabel = `${entries.length} card${entries.length === 1 ? '' : 's'}`;
 
+  // Open the native <dialog> once on mount and focus Close. Empty dependency
+  // list so re-renders of the desk (e.g. window resize) don't steal focus back.
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === 'function' && !dialog.open) {
+      try {
+        dialog.showModal();
+      } catch {
+        dialog.setAttribute('open', '');
+      }
+    } else {
+      dialog.setAttribute('open', '');
+    }
     closeRef.current?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && dialog) {
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        );
+        if (focusable.length === 0) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (e.shiftKey) {
+          if (!dialog.contains(active) || active === first) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (!dialog.contains(active) || active === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [onClose]);
+  }, []);
 
   return (
-    <div
-      data-testid="pile-modal-backdrop"
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+    <dialog
+      ref={dialogRef}
+      aria-modal="true"
+      aria-labelledby={titleId}
+      data-testid={`pile-modal-${pile}`}
+      onCancel={(e) => {
+        e.preventDefault();
+        onCloseRef.current();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-[2px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onCloseRef.current();
+      }}
+      className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center bg-black/55 p-4 backdrop-blur-[2px] backdrop:bg-transparent"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        data-testid={`pile-modal-${pile}`}
-        className="paper paper-shadow flex max-h-[82vh] w-full max-w-xl flex-col rounded-xl border border-ink/15 text-ink shadow-2xl"
-      >
+      <div className="paper paper-shadow flex max-h-[82vh] w-full max-w-xl flex-col rounded-xl border border-ink/15 text-ink shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between gap-4 border-b border-ink/15 px-6 py-4">
           <div>
@@ -69,7 +112,7 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
           <button
             ref={closeRef}
             type="button"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
             aria-label="Close pile cards"
             className="btn btn-secondary min-h-10 rounded-full px-4 text-sm font-semibold"
           >
@@ -128,6 +171,6 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

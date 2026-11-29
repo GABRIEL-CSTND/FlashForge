@@ -113,6 +113,7 @@ export default function FlashcardDesk({
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const doneRef = useRef<HTMLElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
+  const viewButtonRefs = useRef<Partial<Record<Pile, HTMLButtonElement | null>>>({});
   const doneId = useId();
 
   useEffect(() => {
@@ -388,39 +389,21 @@ export default function FlashcardDesk({
   };
 
   // Top card face rendered on the "Got it" and "Missed it" piles (#149):
-  // displays the answer/definition text with clean typography, padding, and
-  // overflow truncation so it fits neatly inside the scaled card surface.
+  // displays only the answer/definition text with clean typography, padding,
+  // and overflow truncation so it stays readable when scaled onto the pile.
   const pileCardFace = (i: number, pile: Pile) => {
     const c = cards[i];
     return (
       <div
         data-testid={`pile-top-card-${pile}`}
         data-pile-top={pile}
-        onClick={() => setViewingPile(pile)}
-        className={`flex h-full cursor-pointer flex-col justify-between gap-2 text-center transition-opacity hover:opacity-95 ${pad}`}
+        className={`flex h-full items-center justify-center overflow-hidden text-center ${pad}`}
       >
-        <div className="flex items-baseline justify-between gap-3 text-left">
-          <span
-            className={`text-xs font-bold uppercase tracking-[0.16em] ${
-              pile === 'got' ? 'text-brass-ink' : 'text-pencil'
-            }`}
-          >
-            {pile === 'got' ? 'Got it' : 'Missed it'}
-          </span>
-          <span className="text-[12.5px] tabular-nums text-muted">
-            {i + 1}/{count}
-          </span>
-        </div>
-        <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden px-1">
-          <p
-            className="line-clamp-3 overflow-hidden text-ellipsis font-serif font-semibold leading-[1.15] tracking-[-0.01em] text-ink [overflow-wrap:anywhere]"
-            style={{ fontSize: termSize(c.answer, kind, false) }}
-          >
-            {c.answer}
-          </p>
-        </div>
-        <p className="truncate text-[13px] font-medium text-muted">
-          Click to view pile
+        <p
+          className="line-clamp-3 overflow-hidden text-ellipsis font-serif font-semibold leading-[1.15] tracking-[-0.01em] text-ink [overflow-wrap:anywhere]"
+          style={{ fontSize: termSize(c.answer, kind, false) }}
+        >
+          {c.answer}
         </p>
       </div>
     );
@@ -448,7 +431,7 @@ export default function FlashcardDesk({
               transform: spot ? spotTransform(spot, size) : undefined,
               zIndex: z,
               opacity: spot && shown ? 1 : 0,
-              pointerEvents: (isCurrent && mode === 'type') || isTopOfPile ? 'auto' : 'none',
+              pointerEvents: isCurrent && mode === 'type' ? 'auto' : 'none',
               willChange: isCurrent || isFlying ? 'transform' : undefined,
             }}
           >
@@ -511,24 +494,39 @@ export default function FlashcardDesk({
           const countInPile = pile === 'got' ? got : missed;
           return (
             <div key={pile} className="flex flex-col items-start">
-              <button
-                type="button"
-                onClick={() => countInPile > 0 && setViewingPile(pile)}
-                disabled={countInPile === 0}
-                aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
-                data-testid={`view-pile-${pile}`}
-                className={`paper relative z-20 -mb-3 ml-3.5 inline-flex items-center gap-1 rounded px-3.5 py-1 text-[13.5px] font-semibold text-ink shadow-[0_6px_12px_-8px_rgb(0_0_0/0.6)] transition-transform ${
-                  countInPile > 0 ? 'cursor-pointer hover:-translate-y-0.5 hover:ring-2 hover:ring-brass' : 'cursor-default'
-                } ${k ? 'rotate-[1.5deg]' : '-rotate-2'}`}
-              >
-                <span>{pileWord(pile)}</span>
-                <span className={countClass(pile, false)}>{countInPile}</span>
-                {countInPile > 0 && (
-                  <span className="ml-1 text-[11px] font-normal text-brass-ink underline decoration-brass/60 underline-offset-2">
-                    View
-                  </span>
-                )}
-              </button>
+              {allowBack ? (
+                <button
+                  ref={(el) => {
+                    viewButtonRefs.current[pile] = el;
+                  }}
+                  type="button"
+                  onClick={() => countInPile > 0 && setViewingPile(pile)}
+                  disabled={countInPile === 0}
+                  aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
+                  data-testid={`view-pile-${pile}`}
+                  className={`paper relative z-20 -mb-3 ml-3.5 inline-flex items-center gap-1 rounded px-3.5 py-1 text-[13.5px] font-semibold text-ink shadow-[0_6px_12px_-8px_rgb(0_0_0/0.6)] transition-transform ${
+                    countInPile > 0 ? 'cursor-pointer hover:-translate-y-0.5 hover:ring-2 hover:ring-brass' : 'cursor-default'
+                  } ${k ? 'rotate-[1.5deg]' : '-rotate-2'}`}
+                >
+                  <span>{pileWord(pile)}</span>
+                  <span className={countClass(pile, false)}>{countInPile}</span>
+                  {countInPile > 0 && (
+                    <span className="ml-1 text-[11px] font-normal text-brass-ink underline decoration-brass/60 underline-offset-2">
+                      View
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className={`paper relative z-20 -mb-3 ml-3.5 rounded px-3.5 py-1 text-[13.5px] font-semibold text-ink shadow-[0_6px_12px_-8px_rgb(0_0_0/0.6)] ${
+                    k ? 'rotate-[1.5deg]' : '-rotate-2'
+                  }`}
+                >
+                  {pileWord(pile)}
+                  <span className={countClass(pile, false)}>{countInPile}</span>
+                </div>
+              )}
               {pileButton(pile)}
             </div>
           );
@@ -547,18 +545,23 @@ export default function FlashcardDesk({
                   <span className={countClass(pile, true)}>{countInPile}</span>
                 </span>
               )}
-              <button
-                type="button"
-                onClick={() => countInPile > 0 && setViewingPile(pile)}
-                disabled={countInPile === 0}
-                aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
-                data-testid={`view-pile-${pile}`}
-                className={`paper absolute bottom-2 left-2.5 z-20 rounded px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm ${
-                  countInPile > 0 ? 'cursor-pointer hover:ring-1 hover:ring-brass' : 'pointer-events-none opacity-0'
-                }`}
-              >
-                View cards
-              </button>
+              {allowBack && (
+                <button
+                  ref={(el) => {
+                    viewButtonRefs.current[pile] = el;
+                  }}
+                  type="button"
+                  onClick={() => countInPile > 0 && setViewingPile(pile)}
+                  disabled={countInPile === 0}
+                  aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
+                  data-testid={`view-pile-${pile}`}
+                  className={`paper absolute bottom-2 left-2.5 z-20 rounded px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm ${
+                    countInPile > 0 ? 'cursor-pointer hover:ring-1 hover:ring-brass' : 'pointer-events-none opacity-0'
+                  }`}
+                >
+                  View cards
+                </button>
+              )}
             </div>
           );
         })}
@@ -651,13 +654,17 @@ export default function FlashcardDesk({
   const tools = finished ? null : (
     <StudyTools mode={mode} onMode={changeMode} modeLocked={modeLocked} speechAvailable={speechAvailable} readAloud={autoRead} onReadAloud={setAutoRead} />
   );
+  const closePileModal = (pile: Pile) => {
+    setViewingPile(null);
+    viewButtonRefs.current[pile]?.focus();
+  };
   const pileModal =
-    viewingPile !== null ? (
+    allowBack && viewingPile !== null ? (
       <PileModal
         pile={viewingPile}
         entries={(viewingPile === 'got' ? gotList : missedList).map((index) => ({ index, card: cards[index] }))}
         totalCount={count}
-        onClose={() => setViewingPile(null)}
+        onClose={() => closePileModal(viewingPile)}
       />
     ) : null;
 
