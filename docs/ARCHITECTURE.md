@@ -1322,6 +1322,13 @@ runs the game**, and the browsers talk through Supabase Realtime.
 
 ## 4. Security model
 
+**Browser response headers (#130).** `next.config.ts` applies these to every route.
+`frame-ancestors 'none'` and `X-Frame-Options: DENY` prevent pages from being embedded in frames.
+`X-Content-Type-Options: nosniff` makes browsers respect declared content types.
+`Referrer-Policy: strict-origin-when-cross-origin` sends only the origin on cross-origin HTTPS requests
+and omits the referrer when going from HTTPS to HTTP. `Permissions-Policy` disables camera, microphone
+and geolocation access. Photo uploads use the file picker.
+
 **Web links (#74)** make the server fetch an address a user typed, so
 `lib/web-page.ts` guards against server-side request forgery:
 - Only `http` and `https`, only ports 80 and 443, and no `user:password@`.

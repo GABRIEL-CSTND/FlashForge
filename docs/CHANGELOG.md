@@ -8,6 +8,11 @@ Notable changes to FlashForge, newest first. Issue and PR numbers refer to
 Changes merged into `dev` after the 2026-11-16 release go here, and reach the live site
 with the next release of `dev` to `main`.
 
+### Security
+
+- **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
+  limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
+
 ### Fixed
 
 - **One Read aloud switch (#117):** the study desk had a Read aloud button and a separate
