@@ -1319,7 +1319,7 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `class_members` | `class_id` → `classes` (cascade), `student_id` → `auth.users` (cascade), `joined_at` | Primary key (`class_id`, `student_id`); indexed on `student_id` |
 | `class_files` | `id`, `class_id` → `classes` (cascade), `name` (1–200 chars, a supported file type), `content_base64`, `size_bytes` (generated, 1 byte to 4 MB), `created_at` | Files a teacher posts to a class (#112). The class's teacher posts and removes them; its members and the teacher read them. Up to 50 MB a teacher and 100 MB in all (`private.class_file_room()`). Indexed on (`class_id`, `created_at`, `id`) |
 | `class_join_failures` | `id`, `user_id` → `auth.users` (cascade), `attempted_at` | Wrong join codes for the rate limit; indexed on (`user_id`, `attempted_at`); old rows are deleted as new ones arrive |
-| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
+| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `allow_back` (defaults to `true` and controls whether students may go back during an assignment or quiz, #102), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
 | `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
 | `guide_history` | `id`, `user_id` → `auth.users` (cascade), `title`, `study_type`, `source_filename`, `source_credit` (jsonb `{ name, url }` for a web page or Wikipedia article), `items` (jsonb: the cards as generated, quotes included), `item_count` (generated from `items`), `set_id` → `flashcard_sets` (set null), `created_at` | History: one row per guide a signed-in user generated. `items` must be a non-empty array. Indexed on (`user_id`, `created_at`) and `set_id` |
 | `guide_source_files` | `id`, `user_id` → `auth.users` (cascade), `history_id` → `guide_history` (set null, unique), `set_id` → `flashcard_sets` (set null, unique), `name`, `kind` (`pdf`, `pdf-text`, `docx`, `pptx`, `txt`, `jpeg`, `png`, `webp`), `content_base64` (up to 4 MB of file), `size_bytes` (generated) | The file a guide was made from (#111): one row for its History entry and the set it was saved as, deleted when neither is left. Owners read their own; only the server adds them. Up to 25 MB a user and 150 MB in all (`private.source_file_room()`). Indexed on `user_id` |
@@ -1479,6 +1479,13 @@ to making a deck.
   20-requests-a-day quota.
 
 ## Known limitations
+
+- **Forward-only assessments (#102)** are enforced by the study page in the browser.
+  Students can open the plain set link (`/sets/<id>` without `?assignment=`) to
+  practice with **Previous** available. They can also select **Exit** before
+  finishing and reopen the assignment or quiz from the start. Enforcing
+  forward-only navigation across sessions would require the server to track each
+  student's place in the assessment.
 
 - **Free-tier AI quota:** about 20 requests a day on `gemini-3.5-flash`, shared by
   everyone. The backups help, but a paid tier is being discussed in #45.
