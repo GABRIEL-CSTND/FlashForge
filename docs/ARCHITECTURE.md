@@ -695,7 +695,7 @@ part) and Gemma (no streaming) are sent whole.
   explanation. Errors name the card ("Card 3: write a
   question.") and come back with a `cardIndex` so the editor can outline that card.
 - **Only the owner, checked twice:** the route looks the set up with `user_id = caller`
-  (`lib/sets.ts`, so others get 404, including admins and legacy ownerless sets). Then
+  (`lib/sets.ts`, so others get 404, including admins). Then
   `public.replace_set_cards()` re-checks the owner.
 - **All or nothing:** `replace_set_cards()` is one transaction. It locks the set's row so
   two saves queue up, rejects card ids that aren't in this set and ids sent twice (the
@@ -773,8 +773,7 @@ them, which is off unless turned on.
   student, it answers only with the id of a class item (`?assignment=` or `?material=`,
   which *My classes* puts in the link) of one of their classes, for this set, posted by
   the set's owner, with sharing on. A bare set link, another class's item, sharing turned
-  off, or leaving the class gets nothing. Sets made before sign-in (no owner) give their
-  quotes to anyone, as their cards are public anyway.
+  off, or leaving the class gets nothing.
 - **Two migrations:** `20261121000300_class_source_material.sql` adds the setting and the
   function, and is safe to apply before the code reaches the live site. Until
   `20261121000310_private_card_quotes.sql` is applied, the quotes are still on the cards,
@@ -981,7 +980,7 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   Multiple choice is scored as before. Flashcards can also be typed (#66, below).
 - **The server does the scoring** (`lib/attempts.ts`). The browser sends only card ids
   and what was picked, typed or marked, plus how a flashcard set was studied (`mode`). The server checks that the caller can open the set
-  (they own it, it's a legacy set, or it's assigned to a class they're in: the same rule
+  (they own it, or it's assigned to a class they're in: the same rule
   as RLS), compares each pick with the real answer using `normalizeChoice`, and stores
   the score plus a per-card `answers` list. Answers for cards that no longer exist are
   dropped; if none are left (the owner rewrote the set mid-study), the route answers 409.
@@ -1312,7 +1311,7 @@ runs the game**, and the browsers talk through Supabase Realtime.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `flashcard_sets` | `id`, `user_id` → `auth.users` (not null, #131), `title`, `source_filename`, `study_type`, `created_at` | Every set has an owner (#131); orphaned/legacy ownerless sets were removed |
+| `flashcard_sets` | `id`, `user_id` → `auth.users` (not null, #131), `title`, `source_filename`, `study_type`, `created_at` | Every set has an owner (#131); the 28 legacy sets with no owner were removed on 2026-11-30 |
 | `flashcards` | `id`, `set_id` → `flashcard_sets` (cascade), `question`, `answer`, `options` (jsonb: 4 choices for multiple choice, `["True","False"]` for true or false, null for flashcards and identification; in a mixed quiz this is what tells the parts apart), `explanation` (1–300 chars, true or false only, #68), `source_excerpt` and `source_location` (the quote a card was made from and its page or line, #21; since `20261121000310`, only written: a trigger keeps them in `private.card_source_quotes`, #116), `position` | Indexed on `set_id`. Ids stay the same when a card is edited (#55); a card's quote is cleared when its question or answer changes |
 | `private.card_source_quotes` | `card_id` → `flashcards` (cascade, deferred), `excerpt`, `location` | The cards' quotes, once `20261121000310` is applied (#116). No grants: only `study_set_source()` reads them, and a trigger on `flashcards` writes them |
 | `profiles` | `id` → `auth.users` (cascade), `display_name`, `role`, `role_chosen_at`, `created_at` | `role_chosen_at` is for the sign-up role choice (#52) |
@@ -1515,8 +1514,6 @@ to making a deck.
   Failed guides that asked the AI have their own cap (#41). `/admin/usage`
   shows how close today is to the quota. Logging started on 2026-10-23, so there's no
   usage history before that.
-- **Legacy sets with no owner (28 of them) are publicly readable**, and nobody can edit
-  their cards.
 - **Text extraction:** a long document is sampled down to 30,000 characters, so the AI
   only sees part of it (#38); PDFs are read in the browser and only their text is sent
   (#44), so they can be up to 100 MB and 2,000 pages, but a scanned PDF over 4 MB can't be

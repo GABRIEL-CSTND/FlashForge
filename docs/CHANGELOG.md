@@ -32,7 +32,10 @@ with the next release of `dev` to `main`.
   attempts are removed by migration `20261128000200_remove_ownerless_sets.sql`.
   `flashcard_sets.user_id` is now `NOT NULL`, the `"Sets are viewable by owner or anon-created"`
   policy is replaced by `"Sets are viewable by owner"`, and `study_set_source()` and
-  `lib/attempts.ts` no longer grant access to ownerless sets.
+  `lib/attempts.ts` no longer grant access to ownerless sets. Applied to the live database
+  on 2026-11-30: it removed 28 sets and their 128 cards, none of them assigned to a class
+  or with saved scores. `20261121000310_private_card_quotes.sql`, still to be applied, no
+  longer brings back the ownerless rule in `study_set_source()`.
 - **Upgraded Next.js to 16.4.6 (#127):** upgraded `next` and `eslint-config-next` from
   16.3.3 to 16.4.6, resolving all 17 published `next` security advisories (`npm audit`
   now reports nothing for `next`).

@@ -46,7 +46,7 @@ soon as it's applied.
 | `20261121000300_class_source_material.sql` | #116 (PR #123) | 2026-11-21 |
 | `20261121000400_class_file_posts.sql` | #112 (PR #124) | 2026-11-21 |
 | `20261128000100_assignment_allow_back.sql` | #102 | Found applied on 2026-11-28, before the PR was merged |
-| `20261128000200_remove_ownerless_sets.sql` | #131 | Pending release (deletes ownerless sets, sets `user_id NOT NULL`, scopes set RLS to owner/classes/admins) |
+| `20261128000200_remove_ownerless_sets.sql` | #131 (PR #160) | 2026-11-30 (removed the 28 ownerless sets) |
 | `20261130000100_set_title_check.sql` | #134 | Applied on 2026-11-30 in the Supabase SQL Editor |
 | `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
 
