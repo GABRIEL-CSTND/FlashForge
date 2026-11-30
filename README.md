@@ -268,7 +268,8 @@ commands and the log of applied migrations.
    `Closes #N` lines in the commits close those issues once they reach `dev`, and
    GitHub's Insights count the commits on `dev`.
 4. Open a pull request from `dev` to `main` to release (pick `main` as the base; new
-   pull requests start out aimed at `dev`). Merging into `main` deploys to the live site:
+   pull requests start out aimed at `dev`). Complete the [release checklist](docs/RELEASE_CHECKLIST.md)
+   before merging. Merging into `main` deploys to the live site:
    Vercel's production branch is `main`, and every other branch gets a preview.
 
 **The desk redesign** (the new look) is built in phases on **`UI_changes`**: branch from
