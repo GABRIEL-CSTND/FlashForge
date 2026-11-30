@@ -197,14 +197,19 @@ describe('/api/generate usage log (#62) and daily limits (#63)', () => {
     ]);
   });
 
-  it('generates anyway if the limit check itself fails, and still logs it', async () => {
+  it('pauses generation when a slot cannot be reserved, and still logs it', async () => {
     limit.fail = true;
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect((await generate(LONG_TEXT, asSam)).status).toBe(200);
+    const res = await generate(LONG_TEXT, asSam);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "We couldn't check today's generation limit. Please try again in a moment." });
+    expect(generateStudyItems).not.toHaveBeenCalled();
     await runAfter();
     expect(errorLog).toHaveBeenCalledWith('[generate] daily limit check failed:', expect.anything());
     errorLog.mockRestore();
-    expect(logged()).toEqual([expect.objectContaining({ user_id: STUDENT.id, role: 'student', success: true, ip_hash: null })]);
+    expect(logged()).toEqual([
+      expect.objectContaining({ user_id: STUDENT.id, role: 'student', success: false, error_kind: 'server_error', requests: {}, ip_hash: null }),
+    ]);
   });
 
   it('never lets a logging failure affect anything', async () => {

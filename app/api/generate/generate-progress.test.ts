@@ -28,7 +28,7 @@ vi.mock('@/lib/supabase-admin', () => ({
 
 import { NextRequest } from 'next/server';
 import { POST } from '@/app/api/generate/route';
-import { GeminiError } from '@/lib/gemini';
+import { generateStudyItems, GeminiError } from '@/lib/gemini';
 import { PROGRESS_MIME, readGeneration, type StepEvent } from '@/lib/generation-progress';
 
 const STUDENT = { id: fakeUuid(), email: 'sam@example.com' };
@@ -51,7 +51,7 @@ beforeEach(() => {
         const row = { id, user_id: args.p_user_id, role: args.p_role, study_type: args.p_study_type };
         if (limit.refuse) {
           db.rows.generation_logs.push({ ...row, success: false, error_kind: 'limit' });
-          return { allowed: false, limit: 5, resets_at: '2026-10-24T07:00:00+00:00' };
+          return { allowed: false, limit: 5, reason: 'overall', resets_at: '2026-10-24T07:00:00+00:00' };
         }
         db.rows.generation_logs.push({ ...row, success: null, error_kind: null, model: null, requests: {} });
         return { allowed: true, id, limit: 5 };
@@ -119,12 +119,20 @@ describe('/api/generate progress', () => {
     expect(outcome.status).toBe(200);
   });
 
-  it('sends only the refusal when the daily limit is reached', async () => {
+  it('sends the shared-cap refusal and its reset time before generating any cards', async () => {
     limit.refuse = true;
+    vi.mocked(generateStudyItems).mockClear();
     const { steps, outcome } = await withProgress(LONG_TEXT);
     expect(steps).toEqual([]);
-    expect(outcome.status).toBe(429);
-    expect(outcome.body).toEqual(expect.objectContaining({ limit: 5 }));
+    expect(outcome).toEqual({
+      status: 429,
+      body: {
+        error: 'FlashForge has reached its shared daily limit for AI study guides.',
+        limit: 5,
+        resetsAt: '2026-10-24T07:00:00+00:00',
+      },
+    });
+    expect(generateStudyItems).not.toHaveBeenCalled();
   });
 
   it('passes an AI failure on with its own status and message', async () => {

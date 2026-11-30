@@ -100,7 +100,7 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches part of an email or name (#60) |
 | `PATCH /api/admin/users/[id]` | Admin | Change a role: `{ role }` → `{ from, role }`; 409 if it would remove the last admin (#60) |
 | `GET /api/admin/usage` | Admin | Generations for the last 14 quota days (per day and model), top users, the models in fallback order and the main model's daily quota (#62), and the daily limits (#63) |
-| `PUT /api/admin/limits` | Admin | Replace the daily limits: `{ limits: { anonymous, student, teacher, admin } }`, each a whole number 0–1000 or `null` for none (#63) |
+| `PUT /api/admin/limits` | Admin | Replace the daily limits `{ limits: { overall, anonymous, student, teacher, admin } }`. Each is a whole number 0–1000 or `null` for no limit. Older clients may omit `overall` to keep its current value (#63, #133). |
 | `GET /api/admin/sets?q=…` | Admin | Every set with owner, cards and number of classes it's assigned to, newest first; `q` matches a title or owner (#61) |
 | `DELETE /api/admin/sets/[id]` | Admin | Delete any set with its cards, assignments and saved results; logged → `{ deleted, assignments }` (#61) |
 
@@ -426,7 +426,7 @@ new ones included, gets it without doing anything):
    - The spread has Save and the source's credit; **Start studying** gathers the cards and
      the study screen takes over on the same URL.
 2. **`POST /api/generate`** (`app/api/generate/route.ts`, `maxDuration = 150`):
-   - Checks the caller's **daily limit** first (#63). Over it, the answer is 429 and the AI
+   - Checks the shared and per-person **daily limits** first (#63, #133). Over either limit, the answer is 429 and the AI
      isn't called. See "Daily generation limits" below.
    - Checks the file again with the page's rules (`fileProblem()` in `lib/sources.ts`):
      a known type, at most 4 MB (Vercel refuses requests over about 4.5 MB), and a clear
@@ -938,6 +938,13 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   became one: `private.teaches_student_in_assignment()` skips materials, so RLS hides them
   too. Making a graded item a material asks first; making it an assignment or quiz again
   brings its scores back.
+- **Forward-only assessments (#102).** `assignments.allow_back` defaults to `true`.
+  Teachers choose the setting when posting an assignment or quiz and can update it
+  on the class page. When the study page opens a class link, it reads the assignment
+  through Supabase RLS using the item and set IDs. It verifies the category before
+  loading the desk. The desk reads the setting when it opens. In a forward-only
+  assessment, the flashcard mode stays fixed after the first advance. Learning materials
+  allow review, and changing an item back to a graded category restores its setting.
 
 ### Student notifications (#110)
 
@@ -1208,34 +1215,35 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   (service role only). Logging never throws: a lost log line is only written to the
   server log.
 
-### Daily generation limits (#63)
+### Daily generation limits (#63, #133)
 
 - **Per role, per quota day** (Pacific time): the defaults are signed out 2, student 5,
   teacher 15 and admin no limit. They're stored in `app_settings` (server-only), and
-  admins change them in the **Daily limits** box on `/admin/usage`
+  admins change them alongside the overall cap in the **Daily limits** box on `/admin/usage`
   (`PUT /api/admin/limits`). Changes apply from the next request, without a redeploy, and
   each change is logged in `audit_log` (`settings_change`, from → to).
 - **Who's counted:** signed-in users by account. Signed-out visitors are counted by an
   HMAC-SHA256 of their IP (`x-forwarded-for`, set by Vercel), keyed with
   `IP_HASH_SECRET` or the service-role key, so IPs are never stored.
-- **No slipping past it with parallel requests:** `public.start_generation()` takes a lock
-  for that caller, counts today's finished guides plus requests still running, and then
-  either reserves a "running" log row (`success` null) or refuses. A refusal is logged as
-  `limit`, and the next Pacific midnight comes back as `resets_at`. Failed generations
-  don't use up guides, and a running row older than 2 minutes (a crashed request) stops
-  counting.
+- **Shared cap.** **Everyone combined** defaults to 20 attempts for all callers, including
+  admins and guests. It counts finished guides, failures after contacting the AI, and
+  unresolved reservations. A request that fails before reaching the AI releases its slot
+  when its outcome is logged. Unresolved reservations count until the quota day ends
+  because they may already have used the AI. The cap counts attempts, and an attempt
+  can make multiple model requests through retries or fallbacks.
+- **Parallel requests.** `public.start_generation()` locks the settings row while it
+  checks the limits and either reserves a running log row (`success` null) or records a
+  refusal. The AI runs after the reservation commits. The separate per-person guide
+  limit counts finished guides and running rows less than two minutes old.
 - **Failed guides that asked the AI have their own cap** (#41), the same size as the
   role's limit. Otherwise a guide that keeps failing (a photo with nothing to study in
   it, say) could be repeated all day on the shared AI quota. A failure counts when its
   log row has `requests`, so failures before the AI is asked (a file that's too big, a
   page that can't be read) and refusals don't. `start_generation()` says which limit
-  refused (`reason`: `guides` or `failures`).
-- **Over the limit:** 429 with *"You've reached today's limit of N study guides."*, or
-  for failures *"Too many of your study guides couldn't be made today, so new ones are
-  paused to save the AI's daily quota."* The
-  upload page adds when more can be made, in the user's own time zone. If the check
-  itself fails (database trouble), the guide is generated anyway: the limits are about
-  sharing the quota fairly, not security.
+  refused in the `reason` field (`guides`, `failures`, or `overall`).
+- **Over the limit.** The API returns 429 and the next Pacific midnight as `resets_at`.
+  The upload page explains which limit was reached and shows the reset in the user's
+  time zone. If the database can't reserve a slot, the API returns 503 before calling the AI.
 - The dashboard leaves out running requests and refusals, and shows refusals separately
   ("refused by the daily limits").
 
@@ -1315,7 +1323,7 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `class_members` | `class_id` → `classes` (cascade), `student_id` → `auth.users` (cascade), `joined_at` | Primary key (`class_id`, `student_id`); indexed on `student_id` |
 | `class_files` | `id`, `class_id` → `classes` (cascade), `name` (1–200 chars, a supported file type), `content_base64`, `size_bytes` (generated, 1 byte to 4 MB), `created_at` | Files a teacher posts to a class (#112). The class's teacher posts and removes them; its members and the teacher read them. Up to 50 MB a teacher and 100 MB in all (`private.class_file_room()`). Indexed on (`class_id`, `created_at`, `id`) |
 | `class_join_failures` | `id`, `user_id` → `auth.users` (cascade), `attempted_at` | Wrong join codes for the rate limit; indexed on (`user_id`, `attempted_at`); old rows are deleted as new ones arrive |
-| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
+| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `allow_back` (defaults to `true` and controls whether students may go back during an assignment or quiz, #102), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
 | `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
 | `guide_history` | `id`, `user_id` → `auth.users` (cascade), `title`, `study_type`, `source_filename`, `source_credit` (jsonb `{ name, url }` for a web page or Wikipedia article), `items` (jsonb: the cards as generated, quotes included), `item_count` (generated from `items`), `set_id` → `flashcard_sets` (set null), `created_at` | History: one row per guide a signed-in user generated. `items` must be a non-empty array. Indexed on (`user_id`, `created_at`) and `set_id` |
 | `guide_source_files` | `id`, `user_id` → `auth.users` (cascade), `history_id` → `guide_history` (set null, unique), `set_id` → `flashcard_sets` (set null, unique), `name`, `kind` (`pdf`, `pdf-text`, `docx`, `pptx`, `txt`, `jpeg`, `png`, `webp`), `content_base64` (up to 4 MB of file), `size_bytes` (generated) | The file a guide was made from (#111): one row for its History entry and the set it was saved as, deleted when neither is left. Owners read their own; only the server adds them. Up to 25 MB a user and 150 MB in all (`private.source_file_room()`). Indexed on `user_id` |
@@ -1324,6 +1332,13 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `attempts` | `id` (made by the browser), `user_id` → `auth.users` (cascade), `set_id` → `flashcard_sets` (cascade), `assignment_id` → `assignments` (set null), `study_type`, `mode` (null, or `type` / `match` for flashcards, #66, #67), `score`, `total`, `answers` (jsonb), `completed_at` | One row per finished study session (#57). `total > 0` and `0 ≤ score ≤ total`. Indexed on (`user_id`, `set_id`, `completed_at`) and on `assignment_id` |
 
 ## 4. Security model
+
+**Browser response headers (#130).** `next.config.ts` applies these to every route.
+`frame-ancestors 'none'` and `X-Frame-Options: DENY` prevent pages from being embedded in frames.
+`X-Content-Type-Options: nosniff` makes browsers respect declared content types.
+`Referrer-Policy: strict-origin-when-cross-origin` sends only the origin on cross-origin HTTPS requests
+and omits the referrer when going from HTTPS to HTTP. `Permissions-Policy` disables camera, microphone
+and geolocation access. Photo uploads use the file picker.
 
 **Web links (#74)** make the server fetch an address a user typed, so
 `lib/web-page.ts` guards against server-side request forgery:
@@ -1398,7 +1413,9 @@ to making a deck.
 
 ## 5. Testing
 
-- `npm test`: Vitest.
+- `npm test`: Vitest 5 (Node 22.12 or newer). `vitest.config.ts` sets React's automatic
+  JSX runtime with Vite's `oxc` option, since Vite 8 compiles TypeScript and JSX with Oxc
+  instead of esbuild.
   - Unit and route tests for roles, `/api/profile/role`, the class, assignment,
     attempt and class-results APIs, using `test-utils/fake-supabase.ts`. That's an
     in-memory client with unique keys (23505) and cascading deletes.
@@ -1476,6 +1493,13 @@ to making a deck.
 
 ## Known limitations
 
+- **Forward-only assessments (#102)** are enforced by the study page in the browser.
+  Students can open the plain set link (`/sets/<id>` without `?assignment=`) to
+  practice with **Previous** available. They can also select **Exit** before
+  finishing and reopen the assignment or quiz from the start. Enforcing
+  forward-only navigation across sessions would require the server to track each
+  student's place in the assessment.
+
 - **Free-tier AI quota:** about 20 requests a day on `gemini-3.5-flash`, shared by
   everyone. The backups help, but a paid tier is being discussed in #45.
 - **Live games (#26) end when the host's page closes** (players see *We lost the host*
@@ -1525,13 +1549,15 @@ to making a deck.
 - **The join-code guessing limit is per account** (10 wrong codes per 15 minutes).
   Someone with many Google accounts could guess faster. With about 887 million possible
   codes, that's still impractical, and #63 will add wider rate limits.
-- **Open dependency advisories** (`npm audit`, 2026-10-20):
-  - **`next` 16.3.3** (used by the live site) has published advisories. They include a
-    critical remote-code-execution bug in `next/og` and a high-severity SSRF in image
-    optimization. FlashForge doesn't use `next/og`, `next/image` or an `images`
-    config, so it's likely not exploitable, but the fix is to upgrade to **16.3.8**
-    (along with `eslint-config-next`). This hasn't been done yet.
-  - **Dev tools only:** `vitest` 3.2.7 still pulls in `tinypool` and `@vitest/mocker`
-    advisories, and `eslint-config-next` pulls in `fast-glob`, `micromatch` and
-    `braces` advisories. These only matter if someone controls our test or lint config,
-    and fixing them needs major-version upgrades.
+- **Open dependency advisories** (`npm audit`, 2026-11-30):
+  - **`next` and `eslint-config-next` are on 16.4.6** (#127), which resolves all 17
+    published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`).
+  - **Dependabot alerts and security updates are on (#135).** New advisories show up in
+    the repository's Security tab, and Dependabot opens a pull request into `dev` when
+    there's a fix. Its first ones patched `brace-expansion`, `minimatch` and
+    `source-map-js` (#166, #167, #171) and moved `vitest` from 3.2.7 to 5.1.2 (#169),
+    which drops `tinypool`. vitest 5 needs `@types/node` 22 or newer, so that moved from
+    20.19.43 to 22.20.7.
+  - **What's left:** `npm audit --omit=dev` reports nothing. With dev tools it reports
+    one high advisory in `zod` 4.5.2, which `eslint-config-next` pulls in through
+    `eslint-plugin-react-hooks`; it only runs during lint.
