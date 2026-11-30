@@ -15,6 +15,7 @@ import { useProfile } from '@/components/ProfileProvider';
 import { canUseTeacherTools } from '@/lib/role-types';
 import type { FlashcardMode, StudyMode, StudyType } from '@/lib/study-types';
 import { quoteSourceLabel } from '@/lib/sources';
+import { validateSetTitle } from '@/lib/set-title';
 import SourceFileViewer from '@/components/SourceFileViewer';
 
 interface FlashcardSet {
@@ -203,12 +204,12 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
   const saveTitle = async () => {
     if (!set) return;
 
-    const trimmed = titleDraft.trim();
-    if (!trimmed) {
-      setTitleError('Name cannot be empty.');
+    const checked = validateSetTitle(titleDraft);
+    if ('error' in checked) {
+      setTitleError(checked.error);
       return;
     }
-    if (trimmed === set.title) {
+    if (checked.title === set.title) {
       setIsEditingTitle(false);
       return;
     }
@@ -218,17 +219,17 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
 
     const { error } = await supabase
       .from('flashcard_sets')
-      .update({ title: trimmed })
+      .update({ title: checked.title })
       .eq('id', set.id);
 
     setSavingTitle(false);
 
     if (error) {
-      setTitleError(error.message);
+      setTitleError('Could not rename the study guide. Please try again.');
       return;
     }
 
-    setSet({ ...set, title: trimmed });
+    setSet({ ...set, title: checked.title });
     setIsEditingTitle(false);
   };
 
