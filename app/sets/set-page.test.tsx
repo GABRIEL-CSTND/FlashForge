@@ -153,6 +153,64 @@ describe('study set page', () => {
     expect(screen.getByRole('heading', { name: 'Edit cards' })).toBeTruthy();
   });
 
+  it('stays in the Enter cards tab on the set page across consecutive card saves without switching back to study view, keeping returned card ids (#105)', async () => {
+    const NEW_1 = '00000000-0000-4000-8000-000000000099';
+    const NEW_2 = '00000000-0000-4000-8000-00000000009a';
+    let call = 0;
+    state.respond = () => {
+      call += 1;
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          cards:
+            call === 1
+              ? [
+                  { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 },
+                  { id: NEW_1, question: 'Gas released', answer: 'Oxygen', options: null, position: 1 },
+                ]
+              : [
+                  { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 },
+                  { id: NEW_1, question: 'Gas released', answer: 'Oxygen', options: null, position: 1 },
+                  { id: NEW_2, question: 'Fluid inside chloroplast', answer: 'Stroma', options: null, position: 2 },
+                ],
+        },
+      };
+    };
+    render(<SetPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit cards' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Enter cards' }));
+
+    fireEvent.change(screen.getByLabelText('Question / Definition'), { target: { value: 'Gas released' } });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), { target: { value: 'Oxygen' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    expect((await screen.findByTestId('card-saved-badge')).textContent).toContain('Card saved!');
+    expect(screen.getByRole('tab', { name: 'Enter cards' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Edit cards' })).toBeTruthy();
+    expect(screen.getByTestId('card-counter').textContent).toBe('2 cards');
+
+    fireEvent.change(screen.getByLabelText('Question / Definition'), { target: { value: 'Fluid inside chloroplast' } });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), { target: { value: 'Stroma' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    await waitFor(() => expect(state.apiCalls).toHaveLength(2));
+    expect(state.apiCalls[1]).toEqual({
+      path: `/api/sets/${SET_ID}/cards`,
+      init: {
+        method: 'PUT',
+        body: {
+          cards: [
+            { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll' },
+            { id: NEW_1, question: 'Gas released', answer: 'Oxygen' },
+            { question: 'Fluid inside chloroplast', answer: 'Stroma' },
+          ],
+        },
+      },
+    });
+    expect(screen.getByTestId('card-counter').textContent).toBe('3 cards');
+  });
+
   it.each([['teacher'], ['admin']])('offers a %s who owns the set "Assign to class"', async (role) => {
     state.role = role;
     render(<SetPage />);

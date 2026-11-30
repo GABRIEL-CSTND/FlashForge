@@ -45,6 +45,11 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Stay in the card-entry tab when adding cards (#105):** added a dedicated *Enter cards*
+  tab in `CardEditor` for back-to-back flashcard and question creation. Saving a new card
+  persists it immediately without closing the editor or switching back to the study view,
+  resets the question and answer inputs, returns focus to the first input field, increments
+  the card counter, and displays an inline *Card saved!* status badge.
 - **Shared daily generation limit (#133).** FlashForge starts with a cap of 20
   AI study guide attempts per quota day across all accounts and signed-out
   visitors. Admins can change it on **Admin → Usage**. When it runs out, users
