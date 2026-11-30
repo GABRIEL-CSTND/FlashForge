@@ -84,8 +84,21 @@ Open http://localhost:3000.
 | `npm run dev` | Start the dev server |
 | `npm run build` | Production build (also type-checks) |
 | `npm start` | Run the production build |
+| `npx next typegen && npx tsc --noEmit` | Generate route types and check TypeScript |
 | `npm run lint` | ESLint (no errors) |
 | `npm test` | Unit, API-route and component tests (Vitest + React Testing Library) |
+
+### Pull request checks
+
+[GitHub Actions](.github/workflows/ci.yml) runs **FlashForge checks** on pull requests
+into `dev` and `main`. It checks the PR's merge result on Node.js 24 using
+`npm ci`, `npx next typegen`, `npx tsc --noEmit`, `npm run lint`, and `npm test`.
+The job uses placeholder values for Supabase and Gemini.
+
+After the first successful run, a repository admin can create a branch ruleset in
+**Settings → Rules → Rulesets** that targets `dev` and `main`. Require the
+**FlashForge checks** job from GitHub Actions and enable **Require branches to be up to
+date before merging** to check each PR against the latest base. [GitHub ruleset setup](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
 
 ## Project structure
 
@@ -251,7 +264,7 @@ commands and the log of applied migrations.
 
 1. Plan work as issues on the [project board](https://github.com/users/GABRIEL-CSTND/projects/2).
 2. Branch from **`dev`**, the default branch: `feature/<issue#>-short-name` or `fix/short-name`.
-3. Merge finished work into `dev` (directly or through a pull request into `dev`).
+3. Open a pull request into `dev` for finished work.
    `Closes #N` lines in the commits close those issues once they reach `dev`, and
    GitHub's Insights count the commits on `dev`.
 4. Open a pull request from `dev` to `main` to release (pick `main` as the base; new

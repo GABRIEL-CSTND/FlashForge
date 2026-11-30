@@ -112,6 +112,9 @@ with the next release of `dev` to `main`.
 
 ### Changed
 
+- **Automated pull request checks (#139).** GitHub Actions runs TypeScript, lint,
+  and tests on pull requests into `dev` and `main` using Node.js 24 and placeholder
+  environment variables.
 - **Custom deck sizes, up to 50 cards (#104):** the Make Card's *how many* slips add 40
   and 50 to the presets and take any whole number from 5 to 50 typed in (it was 5 to 30).
   Decks over 30 get more time: `/api/generate` may run for 150 seconds (was 90), each
