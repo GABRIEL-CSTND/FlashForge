@@ -1410,7 +1410,9 @@ to making a deck.
 
 ## 5. Testing
 
-- `npm test`: Vitest.
+- `npm test`: Vitest 5 (Node 22.12 or newer). `vitest.config.ts` sets React's automatic
+  JSX runtime with Vite's `oxc` option, since Vite 8 compiles TypeScript and JSX with Oxc
+  instead of esbuild.
   - Unit and route tests for roles, `/api/profile/role`, the class, assignment,
     attempt and class-results APIs, using `test-utils/fake-supabase.ts`. That's an
     in-memory client with unique keys (23505) and cascading deletes.
@@ -1544,10 +1546,15 @@ to making a deck.
 - **The join-code guessing limit is per account** (10 wrong codes per 15 minutes).
   Someone with many Google accounts could guess faster. With about 887 million possible
   codes, that's still impractical, and #63 will add wider rate limits.
-- **Open dependency advisories** (`npm audit`, 2026-11-28):
+- **Open dependency advisories** (`npm audit`, 2026-11-30):
   - **`next` and `eslint-config-next` are on 16.4.6** (#127), which resolves all 17
     published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`).
-  - **Dev tools only:** `vitest` 3.2.7 still pulls in `tinypool` and `@vitest/mocker`
-    advisories, and `eslint-config-next` pulls in `fast-glob`, `micromatch` and
-    `braces` advisories. These only matter if someone controls our test or lint config,
-    and fixing them needs major-version upgrades.
+  - **Dependabot alerts and security updates are on (#135).** New advisories show up in
+    the repository's Security tab, and Dependabot opens a pull request into `dev` when
+    there's a fix. Its first ones patched `brace-expansion`, `minimatch` and
+    `source-map-js` (#166, #167, #171) and moved `vitest` from 3.2.7 to 5.1.2 (#169),
+    which drops `tinypool`. vitest 5 needs `@types/node` 22 or newer, so that moved from
+    20.19.43 to 22.20.7.
+  - **What's left:** `npm audit --omit=dev` reports nothing. With dev tools it reports
+    one high advisory in `zod` 4.5.2, which `eslint-config-next` pulls in through
+    `eslint-plugin-react-hooks`; it only runs during lint.
