@@ -7,8 +7,8 @@ import type { StudyType } from '@/lib/study-types';
 import type { LimitReason } from '@/lib/generation-limits';
 
 // SERVER-ONLY. One row per generation in generation_logs (#62), and the daily
-// limits (#63). /api/generate reserves a row with startGeneration() before
-// using the AI (refused once the caller reaches their limit), then fills it in
+// limits (#63, #133). /api/generate reserves a row with startGeneration() before
+// using the AI, then fills it in
 // with recordGeneration() through after(), once the response has been sent.
 
 export type GenerationErrorKind = 'no_file' | 'unreadable' | 'ai_busy' | 'ai_failed' | 'server_error' | 'limit';
@@ -54,9 +54,8 @@ export type GenerationSlot =
   | { allowed: true; id: number }
   | { allowed: false; limit: number; resetsAt: string; reason: LimitReason };
 
-// public.start_generation() counts the caller's guides for the quota day (and
-// requests still running), and their failed guides that asked the AI (#41),
-// and reserves a row, or refuses, in one locked step.
+// public.start_generation() checks the shared and per-caller limits and either
+// reserves a row or logs a refusal in one locked step.
 export async function startGeneration(
   caller: Caller,
   studyType: StudyType,
@@ -69,15 +68,20 @@ export async function startGeneration(
     p_study_type: studyType,
   });
   if (error) throw error;
-  const slot = data as { allowed: boolean; id?: number; limit?: number; resets_at?: string; reason?: string };
-  return slot.allowed
-    ? { allowed: true, id: Number(slot.id) }
-    : {
-        allowed: false,
-        limit: Number(slot.limit),
-        resetsAt: String(slot.resets_at),
-        reason: slot.reason === 'failures' ? 'failures' : 'guides',
-      };
+  const slot = data as { allowed: boolean; id?: number; limit?: number; resets_at?: string; reason?: string } | null;
+  if (slot?.allowed === false) {
+    return {
+      allowed: false,
+      limit: Number(slot.limit),
+      resetsAt: String(slot.resets_at),
+      reason: slot.reason === 'failures' || slot.reason === 'overall' ? slot.reason : 'guides',
+    };
+  }
+  const id = Number(slot?.id);
+  if (slot?.allowed !== true || !Number.isSafeInteger(id) || id <= 0) {
+    throw new Error('Generation reservation did not return a valid log ID.');
+  }
+  return { allowed: true, id };
 }
 
 export interface GenerationState {

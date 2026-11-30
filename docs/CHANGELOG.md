@@ -45,6 +45,10 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Shared daily generation limit (#133).** FlashForge starts with a cap of 20
+  AI study guide attempts per quota day across all accounts and signed-out
+  visitors. Admins can change it on **Admin → Usage**. When it runs out, users
+  see the reset time in their own time zone.
 - **Forward-only assessments (#102).** Teachers can turn off **Allow going back** for a class assignment or quiz. Students see the setting before opening the assessment and move through cards in order.
 - **Previous card during study (#101).** Review earlier flashcards in Flip or Type mode
   and earlier quiz questions. Previously recorded answers and scores are preserved when you resume.

@@ -47,6 +47,7 @@ soon as it's applied.
 | `20261121000400_class_file_posts.sql` | #112 (PR #124) | 2026-11-21 |
 | `20261128000100_assignment_allow_back.sql` | #102 | Found applied on 2026-11-28, before the PR was merged |
 | `20261130000100_set_title_check.sql` | #134 | Applied on 2026-11-30 in the Supabase SQL Editor |
+| `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
 
 Add a row here whenever you apply a new migration.
 

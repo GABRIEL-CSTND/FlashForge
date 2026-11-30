@@ -118,7 +118,7 @@ async function generate(
     // Easy, medium or hard (#79); anything else is medium.
     const difficulty = parseDifficulty(formData.get('difficulty'));
 
-    // Daily limit per role (#63), checked before any AI request.
+    // Reserve a slot under both daily limits before any AI request.
     state.caller = await identifyCaller(req);
     try {
       const slot = await startGeneration(state.caller, studyType);
@@ -134,8 +134,14 @@ async function generate(
       }
       state.reservedId = slot.id;
     } catch (err) {
-      // The limits are about fairness: if checking them fails, generate anyway.
       console.error('[generate] daily limit check failed:', err);
+      return done(
+        NextResponse.json(
+          { error: "We couldn't check today's generation limit. Please try again in a moment." },
+          { status: 503 }
+        ),
+        { success: false, errorKind: 'server_error' }
+      );
     }
 
     report({ type: 'step', step: 'reading' });
