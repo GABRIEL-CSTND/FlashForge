@@ -43,7 +43,7 @@ Live site: https://flash-forge-one.vercel.app
 
 ### 1. Requirements
 
-- Node.js **20.9 or newer** (production runs on Node 24)
+- Node.js **22.12 or newer** (production runs on Node 24; the tests need 22.12 or newer since vitest 5)
 - Access to the team's Supabase project and a Gemini API key
 
 ### 2. Install

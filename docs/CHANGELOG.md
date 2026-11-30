@@ -12,6 +12,14 @@ with the next release of `dev` to `main`.
 
 - **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
   limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
+- **Dependabot is on, and the dev tools are patched (#135).** Dependabot alerts and
+  security updates are turned on for the repository. Its first pull requests patch
+  `brace-expansion`, `minimatch` and `source-map-js` (#166, #167, #171) and move `vitest`
+  from 3.2.7 to 5.1.2 (#169), fixing the `vitest`, `@vitest/mocker` and `tinypool`
+  advisories. vitest 5 needs `@types/node` 22 or newer and Node 22.12 or newer, so
+  `@types/node` moves from 20.19.43 to 22.20.7 and the README now asks for Node 22.12;
+  `vitest.config.ts` sets the JSX runtime with Vite 8's `oxc` option instead of
+  `esbuild`. `npm audit --omit=dev` reports nothing.
 
 ### Fixed
 
