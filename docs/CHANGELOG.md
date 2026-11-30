@@ -10,6 +10,10 @@ with the next release of `dev` to `main`.
 
 ### Security
 
+- **Saved set validation (#134).** Saving checks titles up to 256 characters and
+  source filenames or links up to 2,048 characters. The database also enforces the
+  title limit on renames, and save errors keep database details in server logs.
+  Removed five unused starter images.
 - **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
   limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
 - **Dependabot is on, and the dev tools are patched (#135).** Dependabot alerts and
