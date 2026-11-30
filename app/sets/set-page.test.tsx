@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   sharedSource: false,
   sourceCalls: [] as { p_set_id: string; p_class_item_id: string | null }[],
   apiCalls: [] as { path: string; init: unknown }[],
+  renameCalls: [] as { id: string; title: string }[],
   apiResult: null as null | ApiResult,
   // For tests that make more than one call: answers each call by path.
   respond: null as null | ((path: string, init: unknown) => ApiResult | Promise<ApiResult>),
@@ -50,6 +51,12 @@ vi.mock('@/lib/supabase', () => ({
       } : null };
     },
     from: (table: string) => ({
+      update: ({ title }: { title: string }) => ({
+        eq: async (_column: string, id: string) => {
+          state.renameCalls.push({ id, title });
+          return { error: null };
+        },
+      }),
       select: () => ({
         eq: (_column: string, id: string) =>
           table === 'flashcard_sets'
@@ -83,6 +90,7 @@ beforeEach(() => {
   state.assignmentError = false;
   state.sourceCalls = [];
   state.apiCalls = [];
+  state.renameCalls = [];
   state.apiResult = null;
   state.respond = null;
   state.role = 'student';
@@ -95,6 +103,21 @@ afterEach(() => {
 });
 
 describe('study set page', () => {
+  it('rejects an overlong name and lets the owner save a corrected name', async () => {
+    render(<SetPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename this set' }));
+    const field = screen.getByPlaceholderText('Study guide name');
+    fireEvent.change(field, { target: { value: 'x'.repeat(257) } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    expect(screen.getByText('Name must be 256 characters or fewer.')).toBeTruthy();
+    expect(state.renameCalls).toEqual([]);
+
+    fireEvent.change(field, { target: { value: '  Biology notes  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Study guide name')).toBeNull());
+    expect(state.renameCalls).toEqual([{ id: SET_ID, title: 'Biology notes' }]);
+  });
+
   it('lets the owner edit cards and shows the saved cards afterwards', async () => {
     state.apiResult = {
       ok: true,

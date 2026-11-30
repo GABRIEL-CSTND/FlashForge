@@ -43,7 +43,7 @@ Live site: https://flash-forge-one.vercel.app
 
 ### 1. Requirements
 
-- Node.js **20.9 or newer** (production runs on Node 24)
+- Node.js **22.12 or newer** (production runs on Node 24; the tests need 22.12 or newer since vitest 5)
 - Access to the team's Supabase project and a Gemini API key
 
 ### 2. Install
@@ -84,8 +84,21 @@ Open http://localhost:3000.
 | `npm run dev` | Start the dev server |
 | `npm run build` | Production build (also type-checks) |
 | `npm start` | Run the production build |
+| `npx next typegen && npx tsc --noEmit` | Generate route types and check TypeScript |
 | `npm run lint` | ESLint (no errors) |
 | `npm test` | Unit, API-route and component tests (Vitest + React Testing Library) |
+
+### Pull request checks
+
+[GitHub Actions](.github/workflows/ci.yml) runs **FlashForge checks** on pull requests
+into `dev` and `main`. It checks the PR's merge result on Node.js 24 using
+`npm ci`, `npx next typegen`, `npx tsc --noEmit`, `npm run lint`, and `npm test`.
+The job uses placeholder values for Supabase and Gemini.
+
+After the first successful run, a repository admin can create a branch ruleset in
+**Settings → Rules → Rulesets** that targets `dev` and `main`. Require the
+**FlashForge checks** job from GitHub Actions and enable **Require branches to be up to
+date before merging** to check each PR against the latest base. [GitHub ruleset setup](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
 
 ## Project structure
 
@@ -190,7 +203,7 @@ lib/
   user-data.ts          Deleting an account: one Supabase Auth delete; the database removes the rest (server-only)
   admin.ts              Admin tools: users and roles, sets, AI usage (server-only)
   generation-logs.ts    Usage log and daily limit check for /api/generate (server-only)
-  generation-limits.ts  Daily limits per role: rules and message (shared)
+  generation-limits.ts  Shared rules and messages for per-person and overall daily limits
   card-rules.ts         Card rules shared by the editor and the server (validateCards)
   study-types.ts        Study types, their labels, ways to study flashcards, question count rules (shared)
   sources.ts            Where notes come from (file or pasted text), accepted file types and limits (shared)
@@ -251,11 +264,12 @@ commands and the log of applied migrations.
 
 1. Plan work as issues on the [project board](https://github.com/users/GABRIEL-CSTND/projects/2).
 2. Branch from **`dev`**, the default branch: `feature/<issue#>-short-name` or `fix/short-name`.
-3. Merge finished work into `dev` (directly or through a pull request into `dev`).
+3. Open a pull request into `dev` for finished work.
    `Closes #N` lines in the commits close those issues once they reach `dev`, and
    GitHub's Insights count the commits on `dev`.
 4. Open a pull request from `dev` to `main` to release (pick `main` as the base; new
-   pull requests start out aimed at `dev`). Merging into `main` deploys to the live site:
+   pull requests start out aimed at `dev`). Complete the [release checklist](docs/RELEASE_CHECKLIST.md)
+   before merging. Merging into `main` deploys to the live site:
    Vercel's production branch is `main`, and every other branch gets a preview.
 
 **The desk redesign** (the new look) is built in phases on **`UI_changes`**: branch from
@@ -263,6 +277,12 @@ commands and the log of applied migrations.
 
 The repository ruleset requires pull requests and one approving review. Repository
 admins can bypass it with the **"Merge without waiting for requirements"** checkbox.
+
+### Dependency security
+
+Dependabot alerts flag vulnerable dependencies, and security updates open pull
+requests into `dev`. Run `npm audit --omit=dev` to check production dependencies
+locally. [FlashForge Dependabot alerts](https://github.com/GABRIEL-CSTND/FlashForge/security/dependabot)
 
 ## More documentation
 

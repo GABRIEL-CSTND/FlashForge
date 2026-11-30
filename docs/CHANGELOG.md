@@ -10,8 +10,20 @@ with the next release of `dev` to `main`.
 
 ### Security
 
+- **Saved set validation (#134).** Saving checks titles up to 256 characters and
+  source filenames or links up to 2,048 characters. The database also enforces the
+  title limit on renames, and save errors keep database details in server logs.
+  Removed five unused starter images.
 - **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
   limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
+- **Dependabot is on, and the dev tools are patched (#135).** Dependabot alerts and
+  security updates are turned on for the repository. Its first pull requests patch
+  `brace-expansion`, `minimatch` and `source-map-js` (#166, #167, #171) and move `vitest`
+  from 3.2.7 to 5.1.2 (#169), fixing the `vitest`, `@vitest/mocker` and `tinypool`
+  advisories. vitest 5 needs `@types/node` 22 or newer and Node 22.12 or newer, so
+  `@types/node` moves from 20.19.43 to 22.20.7 and the README now asks for Node 22.12;
+  `vitest.config.ts` sets the JSX runtime with Vite 8's `oxc` option instead of
+  `esbuild`. `npm audit --omit=dev` reports nothing.
 
 ### Fixed
 
@@ -39,6 +51,10 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Shared daily generation limit (#133).** FlashForge starts with a cap of 20
+  AI study guide attempts per quota day across all accounts and signed-out
+  visitors. Admins can change it on **Admin → Usage**. When it runs out, users
+  see the reset time in their own time zone.
 - **Forward-only assessments (#102).** Teachers can turn off **Allow going back** for a class assignment or quiz. Students see the setting before opening the assessment and move through cards in order.
 - **Previous card during study (#101).** Review earlier flashcards in Flip or Type mode
   and earlier quiz questions. Previously recorded answers and scores are preserved when you resume.
@@ -102,6 +118,9 @@ with the next release of `dev` to `main`.
 
 ### Changed
 
+- **Automated pull request checks (#139).** GitHub Actions runs TypeScript, lint,
+  and tests on pull requests into `dev` and `main` using Node.js 24 and placeholder
+  environment variables.
 - **Custom deck sizes, up to 50 cards (#104):** the Make Card's *how many* slips add 40
   and 50 to the presets and take any whole number from 5 to 50 typed in (it was 5 to 30).
   Decks over 30 get more time: `/api/generate` may run for 150 seconds (was 90), each

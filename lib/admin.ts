@@ -205,7 +205,7 @@ export async function getUsage(
   };
 }
 
-// The daily limits per role (#63), as admins last set them.
+// The daily limits per person and across all roles, as admins last set them.
 export async function getGenerationLimits(client: SupabaseClient = supabaseAdmin): Promise<GenerationLimits | null> {
   const { data, error } = await client.from('app_settings').select('value').eq('key', 'generation_limits').maybeSingle();
   if (error) throw error;
