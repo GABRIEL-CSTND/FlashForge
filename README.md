@@ -278,6 +278,12 @@ commands and the log of applied migrations.
 The repository ruleset requires pull requests and one approving review. Repository
 admins can bypass it with the **"Merge without waiting for requirements"** checkbox.
 
+### Dependency security
+
+Dependabot alerts flag vulnerable dependencies, and security updates open pull
+requests into `dev`. Run `npm audit --omit=dev` to check production dependencies
+locally. [FlashForge Dependabot alerts](https://github.com/GABRIEL-CSTND/FlashForge/security/dependabot)
+
 ## More documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): request flow, AI pipeline, auth and roles, data model, security
