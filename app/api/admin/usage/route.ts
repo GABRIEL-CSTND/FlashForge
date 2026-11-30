@@ -20,7 +20,7 @@ export async function GET(req: NextRequest) {
       // In the order they're tried: the main model first, then the backups.
       models: MODEL_IDS,
       mainModelDailyQuota: MAIN_MODEL_DAILY_QUOTA,
-      // The daily limits per role (#63).
+      // The daily limits per person and across all roles (#63, #133).
       limits,
       ...usage,
     });

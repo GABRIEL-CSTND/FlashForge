@@ -7,11 +7,11 @@ import { apiFetch, errorMessage } from '@/lib/api-client';
 import { studentLabel } from '@/lib/classes-shared';
 import {
   LIMIT_LABELS,
-  LIMIT_ROLES,
+  LIMIT_KEYS,
   MAX_DAILY_LIMIT,
   parseGenerationLimits,
   type GenerationLimits,
-  type LimitRole,
+  type LimitKey,
 } from '@/lib/generation-limits';
 
 interface UsageDay {
@@ -244,13 +244,13 @@ function UsageView() {
 
 const LIMITS_INVALID = `Each limit must be a whole number from 0 to ${MAX_DAILY_LIMIT}, or empty for no limit.`;
 
-// Daily study guides per person for each role (#63). Saved limits apply from
+// Daily limits per person and across all roles. Saved limits apply from
 // the next request; no redeploy needed.
 function LimitsEditor({ initial }: { initial: GenerationLimits | null }) {
-  const [drafts, setDrafts] = useState<Record<LimitRole, string>>(
+  const [drafts, setDrafts] = useState<Record<LimitKey, string>>(
     () =>
-      Object.fromEntries(LIMIT_ROLES.map((r) => [r, initial?.[r] == null ? '' : String(initial[r])])) as Record<
-        LimitRole,
+      Object.fromEntries(LIMIT_KEYS.map((key) => [key, initial?.[key] == null ? '' : String(initial[key])])) as Record<
+        LimitKey,
         string
       >
   );
@@ -260,7 +260,7 @@ function LimitsEditor({ initial }: { initial: GenerationLimits | null }) {
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     const limits = parseGenerationLimits(
-      Object.fromEntries(LIMIT_ROLES.map((r) => [r, drafts[r].trim() === '' ? null : Number(drafts[r])]))
+      Object.fromEntries(LIMIT_KEYS.map((key) => [key, drafts[key].trim() === '' ? null : Number(drafts[key])]))
     );
     if (!limits) {
       setMessage({ kind: 'error', text: LIMITS_INVALID });
@@ -289,27 +289,27 @@ function LimitsEditor({ initial }: { initial: GenerationLimits | null }) {
           Daily limits
         </h2>
         <p className="text-xs text-muted">
-          Study guides each person can make per day (signed-out visitors are counted per IP address). Leave a box empty
-          for no limit. Anyone can choose &quot;teacher&quot; at sign-up, so keep that limit modest.
+          The shared cap applies to everyone. Each role also has a per-person limit, with signed-out visitors counted
+          by IP address. Limits reset at midnight Pacific time. Leave a box empty for no limit.
         </p>
       </div>
       {/* noValidate: our own message explains every bad value, the same in all browsers. */}
       <form onSubmit={save} noValidate className="space-y-2">
-        {LIMIT_ROLES.map((role) => (
-          <div key={role} className="flex items-center justify-between gap-3">
-            <label htmlFor={`limit-${role}`} className="text-sm">
-              {LIMIT_LABELS[role]}
+        {LIMIT_KEYS.map((key) => (
+          <div key={key} className="flex items-center justify-between gap-3">
+            <label htmlFor={`limit-${key}`} className="text-sm">
+              {LIMIT_LABELS[key]}
             </label>
             <input
-              id={`limit-${role}`}
+              id={`limit-${key}`}
               type="number"
               inputMode="numeric"
               min={0}
               max={MAX_DAILY_LIMIT}
               step={1}
               placeholder="No limit"
-              value={drafts[role]}
-              onChange={(e) => setDrafts((d) => ({ ...d, [role]: e.target.value }))}
+              value={drafts[key]}
+              onChange={(e) => setDrafts((d) => ({ ...d, [key]: e.target.value }))}
               className="w-28 rounded-lg border bg-transparent px-2 py-1 text-right"
             />
           </div>

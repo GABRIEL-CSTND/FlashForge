@@ -190,7 +190,7 @@ lib/
   user-data.ts          Deleting an account: one Supabase Auth delete; the database removes the rest (server-only)
   admin.ts              Admin tools: users and roles, sets, AI usage (server-only)
   generation-logs.ts    Usage log and daily limit check for /api/generate (server-only)
-  generation-limits.ts  Daily limits per role: rules and message (shared)
+  generation-limits.ts  Shared rules and messages for per-person and overall daily limits
   card-rules.ts         Card rules shared by the editor and the server (validateCards)
   study-types.ts        Study types, their labels, ways to study flashcards, question count rules (shared)
   sources.ts            Where notes come from (file or pasted text), accepted file types and limits (shared)

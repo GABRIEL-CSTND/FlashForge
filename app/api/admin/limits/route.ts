@@ -7,8 +7,9 @@ import { errorResponse, readJsonBody } from '@/lib/route-helpers';
 
 const INVALID = `Each limit must be a whole number from 0 to ${MAX_DAILY_LIMIT}, or empty for no limit.`;
 
-// Replace the daily generation limits (#63):
-//   { limits: { anonymous, student, teacher, admin } }, each a number or null.
+// Replace the daily generation limits (#63, #133):
+//   { limits: { overall, anonymous, student, teacher, admin } }, each a number or null.
+// Older clients may omit overall to keep its current value.
 // Admins only. Takes effect on the next request, and the change is logged.
 export async function PUT(req: NextRequest) {
   try {

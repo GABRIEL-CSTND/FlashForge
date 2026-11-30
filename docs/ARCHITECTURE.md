@@ -100,7 +100,7 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches part of an email or name (#60) |
 | `PATCH /api/admin/users/[id]` | Admin | Change a role: `{ role }` → `{ from, role }`; 409 if it would remove the last admin (#60) |
 | `GET /api/admin/usage` | Admin | Generations for the last 14 quota days (per day and model), top users, the models in fallback order and the main model's daily quota (#62), and the daily limits (#63) |
-| `PUT /api/admin/limits` | Admin | Replace the daily limits: `{ limits: { anonymous, student, teacher, admin } }`, each a whole number 0–1000 or `null` for none (#63) |
+| `PUT /api/admin/limits` | Admin | Replace the daily limits `{ limits: { overall, anonymous, student, teacher, admin } }`. Each is a whole number 0–1000 or `null` for no limit. Older clients may omit `overall` to keep its current value (#63, #133). |
 | `GET /api/admin/sets?q=…` | Admin | Every set with owner, cards and number of classes it's assigned to, newest first; `q` matches a title or owner (#61) |
 | `DELETE /api/admin/sets/[id]` | Admin | Delete any set with its cards, assignments and saved results; logged → `{ deleted, assignments }` (#61) |
 
@@ -426,7 +426,7 @@ new ones included, gets it without doing anything):
    - The spread has Save and the source's credit; **Start studying** gathers the cards and
      the study screen takes over on the same URL.
 2. **`POST /api/generate`** (`app/api/generate/route.ts`, `maxDuration = 150`):
-   - Checks the caller's **daily limit** first (#63). Over it, the answer is 429 and the AI
+   - Checks the shared and per-person **daily limits** first (#63, #133). Over either limit, the answer is 429 and the AI
      isn't called. See "Daily generation limits" below.
    - Checks the file again with the page's rules (`fileProblem()` in `lib/sources.ts`):
      a known type, at most 4 MB (Vercel refuses requests over about 4.5 MB), and a clear
@@ -1212,34 +1212,35 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   (service role only). Logging never throws: a lost log line is only written to the
   server log.
 
-### Daily generation limits (#63)
+### Daily generation limits (#63, #133)
 
 - **Per role, per quota day** (Pacific time): the defaults are signed out 2, student 5,
   teacher 15 and admin no limit. They're stored in `app_settings` (server-only), and
-  admins change them in the **Daily limits** box on `/admin/usage`
+  admins change them alongside the overall cap in the **Daily limits** box on `/admin/usage`
   (`PUT /api/admin/limits`). Changes apply from the next request, without a redeploy, and
   each change is logged in `audit_log` (`settings_change`, from → to).
 - **Who's counted:** signed-in users by account. Signed-out visitors are counted by an
   HMAC-SHA256 of their IP (`x-forwarded-for`, set by Vercel), keyed with
   `IP_HASH_SECRET` or the service-role key, so IPs are never stored.
-- **No slipping past it with parallel requests:** `public.start_generation()` takes a lock
-  for that caller, counts today's finished guides plus requests still running, and then
-  either reserves a "running" log row (`success` null) or refuses. A refusal is logged as
-  `limit`, and the next Pacific midnight comes back as `resets_at`. Failed generations
-  don't use up guides, and a running row older than 2 minutes (a crashed request) stops
-  counting.
+- **Shared cap.** **Everyone combined** defaults to 20 attempts for all callers, including
+  admins and guests. It counts finished guides, failures after contacting the AI, and
+  unresolved reservations. A request that fails before reaching the AI releases its slot
+  when its outcome is logged. Unresolved reservations count until the quota day ends
+  because they may already have used the AI. The cap counts attempts, and an attempt
+  can make multiple model requests through retries or fallbacks.
+- **Parallel requests.** `public.start_generation()` locks the settings row while it
+  checks the limits and either reserves a running log row (`success` null) or records a
+  refusal. The AI runs after the reservation commits. The separate per-person guide
+  limit counts finished guides and running rows less than two minutes old.
 - **Failed guides that asked the AI have their own cap** (#41), the same size as the
   role's limit. Otherwise a guide that keeps failing (a photo with nothing to study in
   it, say) could be repeated all day on the shared AI quota. A failure counts when its
   log row has `requests`, so failures before the AI is asked (a file that's too big, a
   page that can't be read) and refusals don't. `start_generation()` says which limit
-  refused (`reason`: `guides` or `failures`).
-- **Over the limit:** 429 with *"You've reached today's limit of N study guides."*, or
-  for failures *"Too many of your study guides couldn't be made today, so new ones are
-  paused to save the AI's daily quota."* The
-  upload page adds when more can be made, in the user's own time zone. If the check
-  itself fails (database trouble), the guide is generated anyway: the limits are about
-  sharing the quota fairly, not security.
+  refused in the `reason` field (`guides`, `failures`, or `overall`).
+- **Over the limit.** The API returns 429 and the next Pacific midnight as `resets_at`.
+  The upload page explains which limit was reached and shows the reset in the user's
+  time zone. If the database can't reserve a slot, the API returns 503 before calling the AI.
 - The dashboard leaves out running requests and refusals, and shows refusals separately
   ("refused by the daily limits").
 
