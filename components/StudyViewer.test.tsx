@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import StudyViewer, { type StudyResult } from '@/components/StudyViewer';
 
 afterEach(() => {
@@ -1149,7 +1149,7 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     // Clicking the View Got it pile button opens the Got it modal with all 2 sorted cards
     const viewGotBtn = screen.getByRole('button', { name: 'View Got it pile (2 cards)' });
     fireEvent.click(viewGotBtn);
-    const gotDialog = screen.getByRole('dialog', { name: 'Got it pile' });
+    const gotDialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Got it pile' });
     expect(gotDialog.tagName).toBe('DIALOG');
     const closeBtn = within(gotDialog).getByRole('button', { name: 'Close pile cards' });
     expect(document.activeElement).toBe(closeBtn);
@@ -1165,8 +1165,14 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     expect(gotItems[1].textContent).toContain('Pigment that absorbs light');
     expect(gotItems[1].textContent).toContain('Chlorophyll');
 
-    // Close via the Close button: focus moves back to the View button that opened it
+    // Browsers block focus outside an open modal, so verify the order even in jsdom.
+    const focusView = viewGotBtn.focus.bind(viewGotBtn);
+    const focusViewSpy = vi.spyOn(viewGotBtn, 'focus').mockImplementation(() => {
+      expect(gotDialog.open).toBe(false);
+      focusView();
+    });
     fireEvent.click(closeBtn);
+    expect(focusViewSpy).toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(viewGotBtn);
 
@@ -1184,11 +1190,41 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(viewMissedBtn);
+
+    fireEvent.click(viewMissedBtn);
+    const backdrop = screen.getByRole('dialog', { name: 'Missed it pile' });
+    fireEvent.click(backdrop);
+    expect(backdrop.hasAttribute('open')).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewMissedBtn);
+
+    fireEvent.click(viewMissedBtn);
+    const cancelDialog = screen.getByRole('dialog', { name: 'Missed it pile' });
+    fireEvent(cancelDialog, new Event('cancel', { cancelable: true }));
+    expect(cancelDialog.hasAttribute('open')).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewMissedBtn);
   });
 
-  it('hides the pile View buttons during forward-only assessments (allowBack=false, #102)', () => {
+  it('keeps sorted answers readable in the phone dialog and off the scaled pile cards', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(359);
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    await waitFor(() => expect(screen.getByTestId('view-pile-got').textContent).toBe('View cards'));
+    sortTo('Got it');
+    expect(screen.queryByTestId('pile-top-card-got')).toBeNull();
+    click('View Got it pile (1 card)');
+    const dialog = screen.getByRole('dialog', { name: 'Got it pile' });
+    expect(within(dialog).getByText('Stroma')).toBeTruthy();
+    expect(screen.getByText('Card 2 of 3')).toBeTruthy();
+  });
+
+  it('hides pile answers and View buttons during forward-only assessments (#102)', () => {
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} allowBack={false} />);
     sortTo('Got it');
+    sortTo('Missed it');
+    expect(screen.queryByTestId('pile-top-card-got')).toBeNull();
+    expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
     expect(screen.queryByTestId('view-pile-got')).toBeNull();
     expect(screen.queryByTestId('view-pile-missed')).toBeNull();
   });
