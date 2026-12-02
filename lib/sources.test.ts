@@ -123,6 +123,10 @@ describe('pickedFileProblem (#44)', () => {
     expect(message).toMatch(/splitting it|paste/);
   });
 
+  it('describes a PDF one byte over the size limit accurately (#132)', () => {
+    expect(pickedFileProblem('book.pdf', 'application/pdf', 100 * MB + 1)).toContain('This PDF is just over 100 MB.');
+  });
+
   it('keeps the 4 MB limit for every other kind of file', () => {
     expect(pickedFileProblem('essay.docx', '', 5 * MB)).toBe(fileProblem('essay.docx', '', 5 * MB));
     expect(pickedFileProblem('deck.pptx', '', 12 * MB)).toBe(fileProblem('deck.pptx', '', 12 * MB));

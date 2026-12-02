@@ -158,7 +158,11 @@ export function fileProblem(name: string, type: string, size: number): string | 
 export function pickedFileProblem(name: string, type: string, size: number): string | null {
   if (fileKind(name, type) === 'pdf' && size > MAX_UPLOAD_BYTES) {
     if (size <= MAX_PDF_BYTES) return null;
-    return `This PDF is ${(size / 1024 / 1024).toFixed(0)} MB. PDFs can be up to ${MAX_PDF_BYTES / 1024 / 1024} MB; try splitting it, or paste the text instead.`;
+    const limitMb = MAX_PDF_BYTES / 1024 / 1024;
+    const roundedMb = Math.round(size / 1024 / 1024);
+    // A file a few bytes over the limit still rounds to 100 MB (#132).
+    const displaySize = roundedMb === limitMb ? `just over ${limitMb} MB` : `${roundedMb} MB`;
+    return `This PDF is ${displaySize}. PDFs can be up to ${limitMb} MB. Try splitting it or paste the text instead.`;
   }
   return fileProblem(name, type, size);
 }

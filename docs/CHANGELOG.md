@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
+  spread across the document when trimming alone is insufficient. The browser keeps
+  reading between page batches in background tabs without relying on timers. Reader
+  download failures and PDFs just above 100 MB have clearer messages.
 - **Removed ownerless study sets and scoped set access strictly to owners, classes and admins (#131):**
   legacy study sets without an owner (`user_id` null) and their cards, assignments and
   attempts are removed by migration `20261128000200_remove_ownerless_sets.sql`.

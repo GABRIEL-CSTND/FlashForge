@@ -29,9 +29,25 @@ describe('fitPages', () => {
     expect(new Set(fitted.map((p) => p.length)).size).toBe(1);
   });
 
-  it('never trims a page below a useful length, even if that is still too big', () => {
+  it('keeps all pages when their multibyte text fits after trimming', () => {
     const fitted = fitPages(Array.from({ length: 2000 }, () => '漢字'.repeat(5000)));
+    expect(fitted).toHaveLength(2000);
+    expect(pagesBytes(fitted)).toBeLessThanOrEqual(MAX_PAGES_BYTES);
     expect(fitted.every((p) => p.length >= 300)).toBe(true);
+  });
+
+  it('samples across the entire PDF when escaped text still exceeds the byte limit (#132)', () => {
+    const pages = Array.from({ length: MAX_PDF_PAGES }, (_, i) => `Page ${i + 1}. ` + '\u0001'.repeat(350));
+    const fitted = fitPages(pages);
+    expect(parsePages(JSON.stringify(fitted))).toEqual({ pages: fitted });
+    expect(fitted).toHaveLength(pages.length);
+    expect(fitted).toContain('');
+    expect(fitted[0]).toBe(pages[0].slice(0, 300));
+    expect(fitted.at(-1)).toBe(pages.at(-1)?.slice(0, 300));
+    fitted.forEach((text, index) => {
+      if (text) expect(text).toBe(pages[index].slice(0, 300));
+      else expect(fitted[index + 1]).toBeTruthy(); // Omissions are spread out, never one run at the end.
+    });
   });
 });
 
