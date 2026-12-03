@@ -9,6 +9,7 @@ soon as it's applied.
 
 | Path | What it is |
 |---|---|
+| `config.toml` | FlashForge Auth provider setting for Google-only sign-in |
 | `migrations/` | SQL changes, applied in filename order |
 | `seed-admins.sql` | One-time script that makes the first admins (by Google email) |
 | `tests/*.sql` | RLS checks that simulate anonymous and signed-in users; everything is rolled back |
@@ -52,6 +53,31 @@ soon as it's applied.
 | `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
 
 Add a row here whenever you apply a new migration.
+
+## Google-only sign-in (#129)
+
+Before disabling Email, check **Authentication → Users** for accounts that rely
+on email sign-in. If any exist, arrange for them to use Google before applying
+the change so they retain access.
+
+A Supabase project Owner or Administrator can disable **Email** under
+**Authentication → Sign In / Providers**. To apply the checked-in setting with
+the Supabase CLI, first preview the diff against the production project.
+
+```bash
+npx supabase@3.5.0 config diff --remote=<project-ref>
+```
+
+The only declared update should disable Email. Then run
+`npx supabase@3.5.0 config push --remote=<project-ref>` and review the change
+before confirming it. Keep Google enabled and leave **Allow new users to sign
+up** enabled so new Google users can still create accounts.
+
+After the change, verify that Email is disabled and Google is the only enabled
+provider. From a signed-out session on the live site, complete **Sign in with
+Google** and confirm you return to FlashForge signed in. If the change prevents
+an existing user from signing in, re-enable Email in the dashboard while the
+issue is investigated.
 
 ## Running SQL with the Supabase CLI
 

@@ -437,15 +437,20 @@ new ones included, gets it without doing anything):
      way the server does) and sends only the text: a `pages` field, the pages as a JSON
      list of strings, and a `fileName`. A 12 MB, 300-page lecture went up as 32 KB. The
      upload page shows *Reading your PDF on this device (12 of 140 pages)* while it
-     works, a few pages at a time so the tab doesn't freeze. The server checks `pages`
+     works. It yields between page batches using message tasks so background-tab
+     timer throttling does not delay reading (#132). The server checks `pages`
      like any other input (`parsePages()` in `lib/pdf-pages.ts`: a list of strings, 1 to
      2,000 pages, at most 3.5 MB) and then does exactly what it does for a PDF it read
      itself (`pageUnits()`, so long documents are sampled and quotes name the right
-     page). Only a PDF with more text than a request can hold (thousands of dense pages)
-     has its pages trimmed to one length, never dropped (`fitPages()`). When the browser
+     page). `fitPages()` trims each page to the same limit when the text exceeds the
+     request budget. If the encoded text still exceeds the budget at that limit, it
+     samples evenly from the beginning through the end and leaves empty slots for
+     skipped pages to preserve the original page numbers (#132). When the browser
      can't read a PDF, or it is pictures of pages (a scan, #73), the file itself is sent
      as before, which only works up to 4 MB: a bigger scan gets a plain message instead.
      A password-protected PDF and one with more than 2,000 pages get their own messages.
+     If the PDF reader fails to load and the file is too large to send, the page asks
+     the student to check their connection and refresh or paste the text (#132).
      The browser accepts PDFs up to 100 MB (`pickedFileProblem()`); `fileProblem()`, which
      the server uses for a file actually sent to it, is still 4 MB.
    - Extracts text: PDFs with `unpdf`, TXT as UTF-8, and Word and PowerPoint with
@@ -1408,6 +1413,31 @@ listen to it, and messages aren't signed, so a player who knows how could answer
 else. The host's browser holds the deck's answers (an honour system, also for a new deck).
 Incoming messages are checked for shape and size, and the server's daily limits still apply
 to making a deck.
+
+## Error reporting (#136)
+
+- The browser captures uncaught errors and rejected promises in
+  `instrumentation-client.ts`. The app error boundary also reports client render
+  failures. A report includes only a fixed event kind, a broad app area, and a
+  built-in error type. The browser sends it to FlashForge without credentials
+  or a referrer. It never connects to Sentry directly.
+- `instrumentation.ts` observes uncaught Next.js server failures. The shared API
+  error helper and routes with their own generation or account error messages also
+  report handled server failures.
+  Expected errors such as invalid inputs, auth failures, and daily usage limits
+  are excluded.
+- `/api/error-reports` accepts small, same-origin browser reports and validates
+  all three fields before forwarding. Each page load deduplicates its reports.
+  The relay limits submissions per server instance without storing user IDs or IP
+  addresses. Sentry receives reports from the server with the event time and, when
+  available, the Git revision. Reports contain no raw messages, stacks, account
+  details, cookies, URLs, study text, or request data.
+- Set the Sentry Cloud `SENTRY_DSN` in Vercel to enable server reporting. Set
+  `NEXT_PUBLIC_ERROR_REPORTING_ENABLED=true` in the same environment and redeploy
+  to enable browser reporting. Configure a Sentry issue alert for the maintainers.
+  In a separate preview project, trigger synthetic browser and server errors.
+  Verify that both reach Sentry with only the expected fields and that the issue
+  alert reaches the maintainers before enabling production.
 
 ## 5. Testing
 

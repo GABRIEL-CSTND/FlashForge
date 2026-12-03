@@ -53,6 +53,32 @@ describe('readPdfPages', () => {
     expect(pages[149]).toContain('Lecture page number 150 about cells.');
   });
 
+  it('yields to message tasks between page batches (#132)', async () => {
+    const onYield = vi.fn();
+    vi.stubGlobal('MessageChannel', class extends MessageChannel {
+      constructor() {
+        super();
+        onYield();
+      }
+    });
+    try {
+      const pages = await readPdfPages(blob(makePdf([...PAGES, ...PAGES, ...PAGES])));
+      expect(pages).toHaveLength(9);
+      expect(onYield).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('distinguishes a failing reader download from a broken PDF (#132)', async () => {
+    vi.doMock('unpdf', () => { throw new Error('Could not load the reader chunk'); });
+    try {
+      await expect(readPdfPages(blob(makePdf(PAGES)))).rejects.toMatchObject({ reason: 'reader-unavailable' });
+    } finally {
+      vi.doUnmock('unpdf');
+    }
+  });
+
   it('says so when the file is not a PDF', async () => {
     const error = await readPdfPages(new Blob(['this is not a pdf'])).catch((e) => e);
     expect(error).toBeInstanceOf(PdfReadError);

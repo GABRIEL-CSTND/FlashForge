@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
+  spread across the document when trimming alone is insufficient. The browser keeps
+  reading between page batches in background tabs without relying on timers. Reader
+  download failures and PDFs just above 100 MB have clearer messages.
 - **Removed ownerless study sets and scoped set access strictly to owners, classes and admins (#131):**
   legacy study sets without an owner (`user_id` null) and their cards, assignments and
   attempts are removed by migration `20261128000200_remove_ownerless_sets.sql`.
@@ -54,6 +58,9 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Error reporting (#136).** An optional Sentry integration reports browser and
+  server failures without sending account details, study material, or raw error
+  content. The Privacy page explains what these reports contain.
 - **Stay in the card-entry tab when adding cards (#105):** added a dedicated *Enter cards*
   tab in `CardEditor` for back-to-back flashcard and question creation. Saving a new card
   persists it immediately without closing the editor or switching back to the study view,
