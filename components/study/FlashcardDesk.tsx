@@ -314,6 +314,7 @@ export default function FlashcardDesk({
   const visibleMissed = missedList.filter((index) => index !== current);
   const topGot = visibleGot.at(-1);
   const topMissed = visibleMissed.at(-1);
+  const showPileAnswers = allowBack && kind === 'laptop';
   const place = (i: number): { spot: Spot | null; z: number; shown: boolean; turned: boolean } => {
     if (i === current) return { spot: middleSpot(placed, lifted), z: 300, shown: true, turned: shownFlipped };
     const pile = deck.pile[i];
@@ -444,7 +445,7 @@ export default function FlashcardDesk({
                     ? back(i, true)
                     : null
                   : isTopOfPile
-                    ? pileCardFace(i, isTopGot ? 'got' : 'missed')
+                    ? showPileAnswers ? pileCardFace(i, isTopGot ? 'got' : 'missed') : null
                     : isFlying
                       ? back(i, false)
                       : null
@@ -537,7 +538,7 @@ export default function FlashcardDesk({
         {(['missed', 'got'] as const).map((pile) => {
           const countInPile = pile === 'got' ? got : missed;
           return (
-            <div key={pile} className="relative">
+            <div key={pile}>
               {pileButton(
                 pile,
                 <span aria-hidden="true" className="text-[13px] font-semibold text-on-desk">
@@ -555,8 +556,8 @@ export default function FlashcardDesk({
                   disabled={countInPile === 0}
                   aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
                   data-testid={`view-pile-${pile}`}
-                  className={`paper absolute bottom-2 left-2.5 z-20 rounded px-2 py-0.5 text-[11px] font-semibold text-ink shadow-sm ${
-                    countInPile > 0 ? 'cursor-pointer hover:ring-1 hover:ring-brass' : 'pointer-events-none opacity-0'
+                  className={`paper relative z-20 ml-2.5 mt-1 inline-flex min-h-6 items-center rounded px-2 text-xs font-semibold text-ink shadow-sm ${
+                    countInPile > 0 ? 'cursor-pointer hover:ring-1 hover:ring-brass' : 'invisible'
                   }`}
                 >
                   View cards

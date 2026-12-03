@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useRef } from 'react';
+import { useCallback, useEffect, useId, useRef } from 'react';
 import type { FlashcardMark, StudyItem } from './logic';
 
 export interface PileModalEntry {
@@ -24,12 +24,19 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
     onCloseRef.current = onClose;
   }, [onClose]);
 
+  const requestClose = useCallback(() => {
+    const dialog = dialogRef.current;
+    // Release modal focus before the desk restores focus to the View button.
+    if (typeof dialog?.close === 'function') dialog.close();
+    else dialog?.removeAttribute('open');
+    onCloseRef.current();
+  }, []);
+
   const isGot = pile === 'got';
   const pileName = isGot ? 'Got it' : 'Missed it';
   const countLabel = `${entries.length} card${entries.length === 1 ? '' : 's'}`;
 
-  // Open the native <dialog> once on mount and focus Close. Empty dependency
-  // list so re-renders of the desk (e.g. window resize) don't steal focus back.
+  // Open the native <dialog> once on mount and focus Close.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -47,7 +54,7 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onCloseRef.current();
+        requestClose();
         return;
       }
       if (e.key === 'Tab' && dialog) {
@@ -74,7 +81,7 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [requestClose]);
 
   return (
     <dialog
@@ -84,10 +91,10 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
       data-testid={`pile-modal-${pile}`}
       onCancel={(e) => {
         e.preventDefault();
-        onCloseRef.current();
+        requestClose();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onCloseRef.current();
+        if (e.target === e.currentTarget) requestClose();
       }}
       className="fixed inset-0 z-50 m-0 flex h-full max-h-none w-full max-w-none items-center justify-center bg-black/55 p-4 backdrop-blur-[2px] backdrop:bg-transparent"
     >
@@ -112,7 +119,7 @@ export default function PileModal({ pile, entries, totalCount, onClose }: PileMo
           <button
             ref={closeRef}
             type="button"
-            onClick={() => onCloseRef.current()}
+            onClick={requestClose}
             aria-label="Close pile cards"
             className="btn btn-secondary min-h-10 rounded-full px-4 text-sm font-semibold"
           >

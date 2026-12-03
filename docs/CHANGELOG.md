@@ -34,9 +34,9 @@ with the next release of `dev` to `main`.
 ### Added
 
 - **See the cards in the Got it and Missed it piles (#149):** the top card on each
-  non-empty flashcard pile shows its term instead of lying blank, and **View** on the
-  pile's label opens a dialog listing every card sorted into that pile with its clue and
-  term (hidden on forward-only assessments, #102).
+  non-empty flashcard pile shows its term in the laptop layout. **View** on the pile label
+  or **View cards** below the phone tray opens a dialog listing the sorted cards with their
+  clues and terms. Forward-only assessments hide the pile terms and View buttons (#102).
 - **Forward-only assessments (#102).** Teachers can turn off **Allow going back** for a class assignment or quiz. Students see the setting before opening the assessment and move through cards in order.
 - **Previous card during study (#101).** Review earlier flashcards in Flip or Type mode
   and earlier quiz questions. Previously recorded answers and scores are preserved when you resume.
