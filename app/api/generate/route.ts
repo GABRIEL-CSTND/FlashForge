@@ -34,6 +34,7 @@ import {
   type StepEvent,
 } from '@/lib/generation-progress';
 import { addToHistory } from '@/lib/history';
+import { reportHandledServerError } from '@/lib/report-server-error';
 
 export const runtime = 'nodejs';
 // Model retries are capped at 125s for 50 cards. Leave room for upload and parsing.
@@ -135,6 +136,7 @@ async function generate(
       state.reservedId = slot.id;
     } catch (err) {
       console.error('[generate] daily limit check failed:', err);
+      await reportHandledServerError('generation', err);
       return done(
         NextResponse.json(
           { error: "We couldn't check today's generation limit. Please try again in a moment." },
@@ -326,6 +328,7 @@ async function generate(
         errorKind: 'unreadable',
       });
     }
+    await reportHandledServerError('generation', err);
     if (err instanceof GeminiError) {
       return done(NextResponse.json({ error: err.userMessage }, { status: err.retryable ? 503 : 502 }), {
         success: false,
@@ -375,13 +378,14 @@ export async function POST(req: NextRequest) {
   // where after() (the usage log) has to be called.
   generate(req, send, true)
     .then(async (res) => send({ type: 'result', status: res.status, body: await res.json().catch(() => ({})) }))
-    .catch(() =>
+    .catch(async (err) => {
+      await reportHandledServerError('generation', err);
       send({
         type: 'result',
         status: 500,
         body: { error: 'Something went wrong while generating your study guide. Please try again.' },
-      })
-    )
+      });
+    })
     .finally(() => {
       if (!open) return;
       open = false;

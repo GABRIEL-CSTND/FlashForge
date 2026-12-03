@@ -58,6 +58,9 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Error reporting (#136).** An optional Sentry integration reports browser and
+  server failures without sending account details, study material, or raw error
+  content. The Privacy page explains what these reports contain.
 - **Stay in the card-entry tab when adding cards (#105):** added a dedicated *Enter cards*
   tab in `CardEditor` for back-to-back flashcard and question creation. Saving a new card
   persists it immediately without closing the editor or switching back to the study view,
