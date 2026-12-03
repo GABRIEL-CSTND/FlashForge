@@ -24,16 +24,32 @@ export const pagesBytes = (pages: string[]): number => encoder.encode(JSON.strin
 // The pages to send. Usually all of them, whole: the server samples a long PDF by
 // whole pages spread over the document, and that works best on the full text. Only
 // a PDF with more text than a request can hold (thousands of dense pages) has each
-// page trimmed to the same length, which keeps every page in the document.
+// page trimmed to the same length. If even that doesn't fit, sample across the PDF.
 export function fitPages(pages: string[]): string[] {
-  if (pagesBytes(pages) <= MAX_PAGES_BYTES) return pages;
+  let fittedBytes = pagesBytes(pages);
+  if (fittedBytes <= MAX_PAGES_BYTES) return pages;
   let limit = Math.max(...pages.map((p) => p.length));
   let fitted = pages;
-  while (pagesBytes(fitted) > MAX_PAGES_BYTES && limit > LEAST_CHARS_PER_PAGE) {
+  while (fittedBytes > MAX_PAGES_BYTES && limit > LEAST_CHARS_PER_PAGE) {
     limit = Math.max(LEAST_CHARS_PER_PAGE, Math.floor(limit * 0.8));
     fitted = pages.map((p) => p.slice(0, limit));
+    fittedBytes = pagesBytes(fitted);
   }
-  return fitted;
+  if (fittedBytes <= MAX_PAGES_BYTES) return fitted;
+
+  // JSON escaping can still put heavily escaped page text over the byte limit
+  // (#132). Leave empty slots for omitted pages so quotes keep their page numbers.
+  const sampled: string[] = Array(fitted.length).fill('');
+  const candidates = fitted.flatMap((page, index) => (page.trim() ? [index] : []));
+  if (candidates.length === 0) return sampled;
+  // Empty slots already account for commas, brackets, and two quotes per page.
+  const largestPageBytes = Math.max(...candidates.map((index) => encoder.encode(JSON.stringify(fitted[index])).length - 2));
+  const count = Math.min(candidates.length, Math.floor((MAX_PAGES_BYTES - pagesBytes(sampled)) / largestPageBytes));
+  for (let i = 0; i < count; i++) {
+    const index = candidates[count === 1 ? 0 : Math.round((i * (candidates.length - 1)) / (count - 1))];
+    sampled[index] = fitted[index];
+  }
+  return sampled;
 }
 
 export const UNREADABLE_PAGES = "We couldn't read that PDF's text. Please try again.";

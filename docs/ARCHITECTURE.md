@@ -437,15 +437,20 @@ new ones included, gets it without doing anything):
      way the server does) and sends only the text: a `pages` field, the pages as a JSON
      list of strings, and a `fileName`. A 12 MB, 300-page lecture went up as 32 KB. The
      upload page shows *Reading your PDF on this device (12 of 140 pages)* while it
-     works, a few pages at a time so the tab doesn't freeze. The server checks `pages`
+     works. It yields between page batches using message tasks so background-tab
+     timer throttling does not delay reading (#132). The server checks `pages`
      like any other input (`parsePages()` in `lib/pdf-pages.ts`: a list of strings, 1 to
      2,000 pages, at most 3.5 MB) and then does exactly what it does for a PDF it read
      itself (`pageUnits()`, so long documents are sampled and quotes name the right
-     page). Only a PDF with more text than a request can hold (thousands of dense pages)
-     has its pages trimmed to one length, never dropped (`fitPages()`). When the browser
+     page). `fitPages()` trims each page to the same limit when the text exceeds the
+     request budget. If the encoded text still exceeds the budget at that limit, it
+     samples evenly from the beginning through the end and leaves empty slots for
+     skipped pages to preserve the original page numbers (#132). When the browser
      can't read a PDF, or it is pictures of pages (a scan, #73), the file itself is sent
      as before, which only works up to 4 MB: a bigger scan gets a plain message instead.
      A password-protected PDF and one with more than 2,000 pages get their own messages.
+     If the PDF reader fails to load and the file is too large to send, the page asks
+     the student to check their connection and refresh or paste the text (#132).
      The browser accepts PDFs up to 100 MB (`pickedFileProblem()`); `fileProblem()`, which
      the server uses for a file actually sent to it, is still 4 MB.
    - Extracts text: PDFs with `unpdf`, TXT as UTF-8, and Word and PowerPoint with
