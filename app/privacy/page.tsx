@@ -145,6 +145,11 @@ export default function PrivacyPage() {
             Gemini, and when you&apos;re signed in, the deck is kept in your History.
           </p>
           <p>
+            <strong className="text-ink">Error Reports.</strong> When error reporting is enabled, FlashForge sends Sentry the type of error,
+            the part of the app where it happened, and the time and app version when available. Reports exclude account details,
+            email addresses, study materials, and the contents of requests.
+          </p>
+          <p>
             <strong className="text-ink">No Ads or Tracking:</strong> FlashForge doesn&apos;t sell your data, show ads, or track you across other sites.
           </p>
         </div>
@@ -227,7 +232,7 @@ export default function PrivacyPage() {
         ) : (
           <div className="paper rounded-lg p-5 border border-ink/10 space-y-3">
             <p className="text-sm text-muted leading-relaxed">
-              You are signed out. For guests, FlashForge keeps no account, decks, or History, only the AI use log described above. If you have an account and want to delete it and its data, sign in.
+              You are signed out. For guests, FlashForge keeps no account, decks, or History. The AI use log and error reports described above still apply. If you have an account and want to delete it and its data, sign in.
             </p>
             <button
               type="button"

@@ -8,13 +8,14 @@ import { useUser } from '@/lib/auth';
 import StudyViewer, { type StudyResult } from '@/components/StudyViewer';
 import OpeningDeck from '@/components/desk/OpeningDeck';
 import { isUuid, newId } from '@/lib/ids';
-import CardEditor, { type CardPayload, type SaveResult } from '@/components/CardEditor';
+import CardEditor, { type CardPayload, type SaveOptions, type SaveResult } from '@/components/CardEditor';
 import { apiFetch, errorMessage } from '@/lib/api-client';
 import AssignPanel from '@/components/AssignPanel';
 import { useProfile } from '@/components/ProfileProvider';
 import { canUseTeacherTools } from '@/lib/role-types';
 import type { FlashcardMode, StudyMode, StudyType } from '@/lib/study-types';
 import { quoteSourceLabel } from '@/lib/sources';
+import { validateSetTitle } from '@/lib/set-title';
 import SourceFileViewer from '@/components/SourceFileViewer';
 
 interface FlashcardSet {
@@ -203,12 +204,12 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
   const saveTitle = async () => {
     if (!set) return;
 
-    const trimmed = titleDraft.trim();
-    if (!trimmed) {
-      setTitleError('Name cannot be empty.');
+    const checked = validateSetTitle(titleDraft);
+    if ('error' in checked) {
+      setTitleError(checked.error);
       return;
     }
-    if (trimmed === set.title) {
+    if (checked.title === set.title) {
       setIsEditingTitle(false);
       return;
     }
@@ -218,21 +219,21 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
 
     const { error } = await supabase
       .from('flashcard_sets')
-      .update({ title: trimmed })
+      .update({ title: checked.title })
       .eq('id', set.id);
 
     setSavingTitle(false);
 
     if (error) {
-      setTitleError(error.message);
+      setTitleError('Could not rename the study guide. Please try again.');
       return;
     }
 
-    setSet({ ...set, title: trimmed });
+    setSet({ ...set, title: checked.title });
     setIsEditingTitle(false);
   };
 
-  const saveCards = async (payload: CardPayload[]): Promise<SaveResult> => {
+  const saveCards = async (payload: CardPayload[], options?: SaveOptions): Promise<SaveResult> => {
     if (!set) return { ok: false, error: 'Set not found.', cardIndex: null };
     try {
       const res = await apiFetch(`/api/sets/${set.id}/cards`, { method: 'PUT', body: { cards: payload } });
@@ -252,9 +253,11 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
           return { ...c, source: same ? was.source ?? null : null, sourceLocation: same ? was.sourceLocation ?? null : null };
         });
       });
-      setEditingCards(false);
+      if (!options?.keepOpen) {
+        setEditingCards(false);
+      }
       setViewerVersion((v) => v + 1);
-      return { ok: true };
+      return { ok: true, cards: saved };
     } catch {
       return { ok: false, error: 'Could not reach the server. Check your connection and try again.', cardIndex: null };
     }

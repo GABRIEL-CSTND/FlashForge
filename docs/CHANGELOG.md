@@ -10,11 +10,36 @@ with the next release of `dev` to `main`.
 
 ### Security
 
+- **Saved set validation (#134).** Saving checks titles up to 256 characters and
+  source filenames or links up to 2,048 characters. The database also enforces the
+  title limit on renames, and save errors keep database details in server logs.
+  Removed five unused starter images.
 - **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
   limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
+- **Dependabot is on, and the dev tools are patched (#135).** Dependabot alerts and
+  security updates are turned on for the repository. Its first pull requests patch
+  `brace-expansion`, `minimatch` and `source-map-js` (#166, #167, #171) and move `vitest`
+  from 3.2.7 to 5.1.2 (#169), fixing the `vitest`, `@vitest/mocker` and `tinypool`
+  advisories. vitest 5 needs `@types/node` 22 or newer and Node 22.12 or newer, so
+  `@types/node` moves from 20.19.43 to 22.20.7 and the README now asks for Node 22.12;
+  `vitest.config.ts` sets the JSX runtime with Vite 8's `oxc` option instead of
+  `esbuild`. `npm audit --omit=dev` reports nothing.
 
 ### Fixed
 
+- **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
+  spread across the document when trimming alone is insufficient. The browser keeps
+  reading between page batches in background tabs without relying on timers. Reader
+  download failures and PDFs just above 100 MB have clearer messages.
+- **Removed ownerless study sets and scoped set access strictly to owners, classes and admins (#131):**
+  legacy study sets without an owner (`user_id` null) and their cards, assignments and
+  attempts are removed by migration `20261128000200_remove_ownerless_sets.sql`.
+  `flashcard_sets.user_id` is now `NOT NULL`, the `"Sets are viewable by owner or anon-created"`
+  policy is replaced by `"Sets are viewable by owner"`, and `study_set_source()` and
+  `lib/attempts.ts` no longer grant access to ownerless sets. Applied to the live database
+  on 2026-11-30: it removed 28 sets and their 128 cards, none of them assigned to a class
+  or with saved scores. `20261121000310_private_card_quotes.sql`, still to be applied, no
+  longer brings back the ownerless rule in `study_set_source()`.
 - **Upgraded Next.js to 16.4.6 (#127):** upgraded `next` and `eslint-config-next` from
   16.3.3 to 16.4.6, resolving all 17 published `next` security advisories (`npm audit`
   now reports nothing for `next`).
@@ -37,6 +62,18 @@ with the next release of `dev` to `main`.
   non-empty flashcard pile shows its term in the laptop layout. **View** on the pile label
   or **View cards** below the phone tray opens a dialog listing the sorted cards with their
   clues and terms. Forward-only assessments hide the pile terms and View buttons (#102).
+- **Error reporting (#136).** An optional Sentry integration reports browser and
+  server failures without sending account details, study material, or raw error
+  content. The Privacy page explains what these reports contain.
+- **Stay in the card-entry tab when adding cards (#105):** added a dedicated *Enter cards*
+  tab in `CardEditor` for back-to-back flashcard and question creation. Saving a new card
+  persists it immediately without closing the editor or switching back to the study view,
+  resets the question and answer inputs, returns focus to the first input field, increments
+  the card counter, and displays an inline *Card saved!* status badge.
+- **Shared daily generation limit (#133).** FlashForge starts with a cap of 20
+  AI study guide attempts per quota day across all accounts and signed-out
+  visitors. Admins can change it on **Admin → Usage**. When it runs out, users
+  see the reset time in their own time zone.
 - **Forward-only assessments (#102).** Teachers can turn off **Allow going back** for a class assignment or quiz. Students see the setting before opening the assessment and move through cards in order.
 - **Previous card during study (#101).** Review earlier flashcards in Flip or Type mode
   and earlier quiz questions. Previously recorded answers and scores are preserved when you resume.
@@ -100,6 +137,9 @@ with the next release of `dev` to `main`.
 
 ### Changed
 
+- **Automated pull request checks (#139).** GitHub Actions runs TypeScript, lint,
+  and tests on pull requests into `dev` and `main` using Node.js 24 and placeholder
+  environment variables.
 - **Custom deck sizes, up to 50 cards (#104):** the Make Card's *how many* slips add 40
   and 50 to the presets and take any whole number from 5 to 50 typed in (it was 5 to 30).
   Decks over 30 get more time: `/api/generate` may run for 150 seconds (was 90), each

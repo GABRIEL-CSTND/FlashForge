@@ -30,6 +30,10 @@ export async function planPdfUpload(file: File, onProgress?: (done: number, tota
         `This PDF has ${err.pageCount?.toLocaleString('en-US')} pages. The most we can read is ${MAX_PDF_PAGES.toLocaleString('en-US')}; try splitting it.`
       );
     }
+    // Small PDFs can still go to the server if the browser reader fails to load (#132).
+    if (!canSendFile && err instanceof PdfReadError && err.reason === 'reader-unavailable') {
+      return problem("The PDF reader couldn't load. Check your connection and refresh the page, or paste the text.");
+    }
     return canSendFile
       ? { kind: 'file' }
       : problem(`We couldn't read this PDF. Try a different one, or paste the text. (PDFs over ${MB} MB have to be read on your device.)`);

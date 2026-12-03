@@ -2,6 +2,7 @@
 
 import { useEffect } from 'react';
 import Link from 'next/link';
+import { reportBrowserError } from '@/lib/report-browser-error';
 
 // Friendly error page (#91): sits on the desk sheet when a page throws.
 // Try again calls retry(), which loads the page again; reset() would only draw
@@ -15,6 +16,8 @@ export default function ErrorPage({
 }) {
   useEffect(() => {
     console.error('[FlashForge error]', error);
+    // Next's server hook already reports errors forwarded with a digest.
+    if (!error?.digest) reportBrowserError('browser-render', error);
   }, [error]);
 
   return (

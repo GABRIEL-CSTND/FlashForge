@@ -34,6 +34,7 @@ import {
   type StepEvent,
 } from '@/lib/generation-progress';
 import { addToHistory } from '@/lib/history';
+import { reportHandledServerError } from '@/lib/report-server-error';
 
 export const runtime = 'nodejs';
 // Model retries are capped at 125s for 50 cards. Leave room for upload and parsing.
@@ -118,7 +119,7 @@ async function generate(
     // Easy, medium or hard (#79); anything else is medium.
     const difficulty = parseDifficulty(formData.get('difficulty'));
 
-    // Daily limit per role (#63), checked before any AI request.
+    // Reserve a slot under both daily limits before any AI request.
     state.caller = await identifyCaller(req);
     try {
       const slot = await startGeneration(state.caller, studyType);
@@ -134,8 +135,15 @@ async function generate(
       }
       state.reservedId = slot.id;
     } catch (err) {
-      // The limits are about fairness: if checking them fails, generate anyway.
       console.error('[generate] daily limit check failed:', err);
+      await reportHandledServerError('generation', err);
+      return done(
+        NextResponse.json(
+          { error: "We couldn't check today's generation limit. Please try again in a moment." },
+          { status: 503 }
+        ),
+        { success: false, errorKind: 'server_error' }
+      );
     }
 
     report({ type: 'step', step: 'reading' });
@@ -320,6 +328,7 @@ async function generate(
         errorKind: 'unreadable',
       });
     }
+    await reportHandledServerError('generation', err);
     if (err instanceof GeminiError) {
       return done(NextResponse.json({ error: err.userMessage }, { status: err.retryable ? 503 : 502 }), {
         success: false,
@@ -369,13 +378,14 @@ export async function POST(req: NextRequest) {
   // where after() (the usage log) has to be called.
   generate(req, send, true)
     .then(async (res) => send({ type: 'result', status: res.status, body: await res.json().catch(() => ({})) }))
-    .catch(() =>
+    .catch(async (err) => {
+      await reportHandledServerError('generation', err);
       send({
         type: 'result',
         status: 500,
         body: { error: 'Something went wrong while generating your study guide. Please try again.' },
-      })
-    )
+      });
+    })
     .finally(() => {
       if (!open) return;
       open = false;

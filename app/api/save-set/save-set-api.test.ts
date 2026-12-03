@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { createFakeSupabase, fakeUuid, type FakeDb } from '@/test-utils/fake-supabase';
 
@@ -27,6 +27,8 @@ beforeEach(() => {
   db = fake.current.db;
 });
 
+afterEach(() => vi.restoreAllMocks());
+
 async function save(body: Record<string, unknown>, token: string | null = 'sam') {
   const res = await POST(
     new NextRequest('http://localhost/api/save-set', {
@@ -47,6 +49,8 @@ const TF_ITEMS = [
   },
   { question: 'Plants make glucose in photosynthesis.', answer: 'true', options: ['True', 'False'] },
 ];
+
+const FLASHCARD_BODY = { title: 'Cells', studyType: 'flashcard', items: [{ question: 'Q', answer: 'A' }] };
 
 describe('POST /api/save-set', () => {
   it('requires sign-in', async () => {
@@ -77,6 +81,39 @@ describe('POST /api/save-set', () => {
     ]);
   });
 
+  it('saves trimmed Unicode titles and source links at the length limits', async () => {
+    const title = '\u{1F4DA}'.repeat(256);
+    const sourceFilename = 'https://example.com/'.padEnd(2048, 'x');
+    expect((await save({ ...FLASHCARD_BODY, title: `  ${title}  `, sourceFilename })).status).toBe(200);
+    expect(db.rows.flashcard_sets[0]).toMatchObject({ title, source_filename: sourceFilename });
+  });
+
+  it('saves a guide with no source filename', async () => {
+    expect((await save({ ...FLASHCARD_BODY, sourceFilename: null })).status).toBe(200);
+    expect(db.rows.flashcard_sets[0].source_filename).toBeNull();
+  });
+
+  it.each([
+    [{ title: 42 }, 'Name cannot be empty.'],
+    [{ title: ' \t\n ' }, 'Name cannot be empty.'],
+    [{ title: 'a\0b' }, 'Enter a valid study guide name.'],
+    [{ title: '\u{1F4DA}'.repeat(257) }, 'Name must be 256 characters or fewer.'],
+    [{ sourceFilename: { name: 'notes.pdf' } }, 'Enter a valid source filename or link.'],
+    [{ sourceFilename: 'a\0b' }, 'Enter a valid source filename or link.'],
+    [{ sourceFilename: 'x'.repeat(2049) }, 'Source filenames and links must be 2048 characters or fewer.'],
+  ])('rejects invalid metadata with %s and writes no rows', async (overrides, error) => {
+    expect(await save({ ...FLASHCARD_BODY, ...overrides })).toEqual({ status: 400, body: { error } });
+    expect(db.rows.flashcard_sets).toEqual([]);
+    expect(db.rows.flashcards).toEqual([]);
+  });
+
+  it('returns a client error for malformed JSON', async () => {
+    const res = await POST(new NextRequest('http://localhost/api/save-set', { method: 'POST', body: '{' }));
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: 'Missing required fields' });
+    expect(db.rows.flashcard_sets).toEqual([]);
+  });
+
   it.each([
     ['an unknown study type', { studyType: 'essay', items: [{ question: 'Q', answer: 'A' }] }, 'Missing required fields'],
     ['a true-or-false answer that is neither', { studyType: 'true_false', items: [{ question: 'Q', answer: 'Maybe' }] }, 'Card 1: pick True or False.'],
@@ -96,9 +133,16 @@ describe('POST /api/save-set', () => {
     expect(db.rows.flashcards ?? []).toEqual([]);
   });
 
-  it('removes the set again if its cards fail to save', async () => {
-    db.failNext('flashcards', 'insert');
-    expect((await save({ title: 'Cells', studyType: 'true_false', items: TF_ITEMS })).status).toBe(500);
+  it.each(['flashcard_sets', 'flashcards'])('keeps %s errors private and leaves no set behind', async (table) => {
+    const error = { code: 'XX000', message: 'Internal database constraint details' };
+    const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
+    db.failNext(table, 'insert', error);
+
+    expect(await save(FLASHCARD_BODY)).toEqual({
+      status: 500,
+      body: { error: 'Something went wrong. Please try again.' },
+    });
+    expect(errorLog).toHaveBeenCalledWith('[save-set] failed:', error);
     expect(db.rows.flashcard_sets).toEqual([]);
   });
 });

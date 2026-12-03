@@ -53,7 +53,8 @@ create trigger store_card_source_quote before insert or update on public.flashca
 for each row execute function private.store_card_source_quote();
 
 -- study_set_source() (20261121000300) now reads the quotes from the private table.
--- Same arguments and rules, so it keeps its grants.
+-- Same arguments and rules, so it keeps its grants, minus the rule for sets with no
+-- owner: 20261128000200_remove_ownerless_sets.sql removed those sets and that rule.
 create or replace function public.study_set_source(p_set_id uuid, p_class_item_id uuid default null, p_include_file boolean default false)
 returns jsonb
 language sql stable security definer set search_path = '' as $$
@@ -71,7 +72,6 @@ language sql stable security definer set search_path = '' as $$
   from public.flashcard_sets s
   where s.id = p_set_id and (
     s.user_id = (select auth.uid())
-    or (s.user_id is null and not p_include_file)
     or exists (
       select 1 from public.assignments a
       join public.classes c on c.id = a.class_id and c.teacher_id = s.user_id

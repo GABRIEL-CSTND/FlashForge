@@ -37,7 +37,7 @@ const usage = (overrides: Record<string, unknown> = {}) => ({
   periodDays: 14,
   models: MODELS,
   mainModelDailyQuota: 20,
-  limits: { anonymous: 2, student: 5, teacher: 15, admin: null },
+  limits: { anonymous: 2, student: 5, teacher: 15, admin: null, overall: 20 },
   days: [
     { day: '2026-10-23', generations: 12, failures: 1, signedOut: 2, avgMs: 6000, limited: 3, answered: { 'gemini-3.5-flash': 9, 'gemini-3.5-flash-lite': 2 }, requests: { 'gemini-3.5-flash': 15, 'gemini-3.5-flash-lite': 3 } },
     { day: '2026-10-22', generations: 8, failures: 0, signedOut: 0, avgMs: 11000, limited: 0, answered: { 'gemma-4-26b-a4b-it': 8 }, requests: { 'gemma-4-26b-a4b-it': 8 } },
@@ -103,6 +103,7 @@ describe('admin usage page', () => {
 describe('daily limits editor (#63)', () => {
   it('shows the saved limits, empty meaning no limit', async () => {
     render(<AdminUsagePage />);
+    expect((await limitInput('Everyone combined')).value).toBe('20');
     expect((await limitInput('Signed out')).value).toBe('2');
     expect((await limitInput('Students')).value).toBe('5');
     expect((await limitInput('Teachers')).value).toBe('15');
@@ -112,6 +113,7 @@ describe('daily limits editor (#63)', () => {
 
   it('saves new limits, sending empty boxes as no limit', async () => {
     render(<AdminUsagePage />);
+    fireEvent.change(await limitInput('Everyone combined'), { target: { value: '12' } });
     fireEvent.change(await limitInput('Students'), { target: { value: '3' } });
     fireEvent.change(await limitInput('Teachers'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
@@ -119,13 +121,13 @@ describe('daily limits editor (#63)', () => {
     expect(state.calls.at(-1)).toEqual({
       method: 'PUT',
       path: '/api/admin/limits',
-      body: { limits: { anonymous: 2, student: 3, teacher: null, admin: null } },
+      body: { limits: { anonymous: 2, student: 3, teacher: null, admin: null, overall: 12 } },
     });
   });
 
   it('checks the numbers before sending', async () => {
     render(<AdminUsagePage />);
-    fireEvent.change(await limitInput('Students'), { target: { value: '2.5' } });
+    fireEvent.change(await limitInput('Everyone combined'), { target: { value: '2.5' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save limits' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Each limit must be a whole number from 0 to 1000, or empty for no limit.');
     expect(state.calls.some((c) => c.method === 'PUT')).toBe(false);

@@ -75,6 +75,15 @@ describe('planPdfUpload: a PDF the browser can’t read', () => {
     expect(await planPdfUpload(pdfOf(30))).toEqual({ kind: 'problem', message: expect.stringContaining("couldn't read this PDF") });
   });
 
+  it('keeps the small-file fallback and explains a reader download failure for a large PDF (#132)', async () => {
+    reader.read.mockRejectedValue(new PdfReadError('reader-unavailable', 'chunk failed'));
+    expect(await planPdfUpload(pdfOf(4))).toEqual({ kind: 'file' });
+    expect(await planPdfUpload(pdfOf(30))).toEqual({
+      kind: 'problem',
+      message: expect.stringContaining("The PDF reader couldn't load"),
+    });
+  });
+
   it('tells the student when it is password protected, even a small one', async () => {
     reader.read.mockRejectedValue(new PdfReadError('password', 'locked'));
     for (const size of [1, 30]) {

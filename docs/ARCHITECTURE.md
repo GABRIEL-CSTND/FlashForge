@@ -100,7 +100,7 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches part of an email or name (#60) |
 | `PATCH /api/admin/users/[id]` | Admin | Change a role: `{ role }` → `{ from, role }`; 409 if it would remove the last admin (#60) |
 | `GET /api/admin/usage` | Admin | Generations for the last 14 quota days (per day and model), top users, the models in fallback order and the main model's daily quota (#62), and the daily limits (#63) |
-| `PUT /api/admin/limits` | Admin | Replace the daily limits: `{ limits: { anonymous, student, teacher, admin } }`, each a whole number 0–1000 or `null` for none (#63) |
+| `PUT /api/admin/limits` | Admin | Replace the daily limits `{ limits: { overall, anonymous, student, teacher, admin } }`. Each is a whole number 0–1000 or `null` for no limit. Older clients may omit `overall` to keep its current value (#63, #133). |
 | `GET /api/admin/sets?q=…` | Admin | Every set with owner, cards and number of classes it's assigned to, newest first; `q` matches a title or owner (#61) |
 | `DELETE /api/admin/sets/[id]` | Admin | Delete any set with its cards, assignments and saved results; logged → `{ deleted, assignments }` (#61) |
 
@@ -430,7 +430,7 @@ new ones included, gets it without doing anything):
    - The spread has Save and the source's credit; **Start studying** gathers the cards and
      the study screen takes over on the same URL.
 2. **`POST /api/generate`** (`app/api/generate/route.ts`, `maxDuration = 150`):
-   - Checks the caller's **daily limit** first (#63). Over it, the answer is 429 and the AI
+   - Checks the shared and per-person **daily limits** first (#63, #133). Over either limit, the answer is 429 and the AI
      isn't called. See "Daily generation limits" below.
    - Checks the file again with the page's rules (`fileProblem()` in `lib/sources.ts`):
      a known type, at most 4 MB (Vercel refuses requests over about 4.5 MB), and a clear
@@ -441,15 +441,20 @@ new ones included, gets it without doing anything):
      way the server does) and sends only the text: a `pages` field, the pages as a JSON
      list of strings, and a `fileName`. A 12 MB, 300-page lecture went up as 32 KB. The
      upload page shows *Reading your PDF on this device (12 of 140 pages)* while it
-     works, a few pages at a time so the tab doesn't freeze. The server checks `pages`
+     works. It yields between page batches using message tasks so background-tab
+     timer throttling does not delay reading (#132). The server checks `pages`
      like any other input (`parsePages()` in `lib/pdf-pages.ts`: a list of strings, 1 to
      2,000 pages, at most 3.5 MB) and then does exactly what it does for a PDF it read
      itself (`pageUnits()`, so long documents are sampled and quotes name the right
-     page). Only a PDF with more text than a request can hold (thousands of dense pages)
-     has its pages trimmed to one length, never dropped (`fitPages()`). When the browser
+     page). `fitPages()` trims each page to the same limit when the text exceeds the
+     request budget. If the encoded text still exceeds the budget at that limit, it
+     samples evenly from the beginning through the end and leaves empty slots for
+     skipped pages to preserve the original page numbers (#132). When the browser
      can't read a PDF, or it is pictures of pages (a scan, #73), the file itself is sent
      as before, which only works up to 4 MB: a bigger scan gets a plain message instead.
      A password-protected PDF and one with more than 2,000 pages get their own messages.
+     If the PDF reader fails to load and the file is too large to send, the page asks
+     the student to check their connection and refresh or paste the text (#132).
      The browser accepts PDFs up to 100 MB (`pickedFileProblem()`); `fileProblem()`, which
      the server uses for a file actually sent to it, is still 4 MB.
    - Extracts text: PDFs with `unpdf`, TXT as UTF-8, and Word and PowerPoint with
@@ -680,11 +685,14 @@ part) and Gemma (no streaming) are sent whole.
   what's written there and drops the quote of a card whose question or answer changes.
   See "Sharing source material with a class" below.
 
-### Editing a saved study set (#55)
+### Editing a saved study set (#55, #105)
 
 - The set's owner sees **Edit cards** (the pencil on the desk) on `/sets/[id]`. `components/CardEditor.tsx`
-  lets them change questions and answers, delete cards, add cards (up to 50) and reorder
-  them. For multiple choice they edit the 4 choices and pick the correct one with a radio
+  has two tabs: **All cards**, which lets them change questions and answers, delete cards,
+  add cards (up to 50) and reorder them, and **Enter cards** (#105), which saves new cards
+  one at a time while keeping the form open and focused for the next card (building each
+  request from the last saved cards plus the new one so any unsaved edits in *All cards*
+  stay unsaved). For multiple choice they edit the 4 choices and pick the correct one with a radio
   button. Cancel asks first if anything changed.
 - **Saving is all at once.** `PUT /api/sets/[id]/cards` gets the whole list in display
   order: cards with an `id` are kept and updated, cards without one are new, and the
@@ -699,7 +707,7 @@ part) and Gemma (no streaming) are sent whole.
   explanation. Errors name the card ("Card 3: write a
   question.") and come back with a `cardIndex` so the editor can outline that card.
 - **Only the owner, checked twice:** the route looks the set up with `user_id = caller`
-  (`lib/sets.ts`, so others get 404, including admins and legacy ownerless sets). Then
+  (`lib/sets.ts`, so others get 404, including admins). Then
   `public.replace_set_cards()` re-checks the owner.
 - **All or nothing:** `replace_set_cards()` is one transaction. It locks the set's row so
   two saves queue up, rejects card ids that aren't in this set and ids sent twice (the
@@ -777,8 +785,7 @@ them, which is off unless turned on.
   student, it answers only with the id of a class item (`?assignment=` or `?material=`,
   which *My classes* puts in the link) of one of their classes, for this set, posted by
   the set's owner, with sharing on. A bare set link, another class's item, sharing turned
-  off, or leaving the class gets nothing. Sets made before sign-in (no owner) give their
-  quotes to anyone, as their cards are public anyway.
+  off, or leaving the class gets nothing.
 - **Two migrations:** `20261121000300_class_source_material.sql` adds the setting and the
   function, and is safe to apply before the code reaches the live site. Until
   `20261121000310_private_card_quotes.sql` is applied, the quotes are still on the cards,
@@ -985,7 +992,7 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   Multiple choice is scored as before. Flashcards can also be typed (#66, below).
 - **The server does the scoring** (`lib/attempts.ts`). The browser sends only card ids
   and what was picked, typed or marked, plus how a flashcard set was studied (`mode`). The server checks that the caller can open the set
-  (they own it, it's a legacy set, or it's assigned to a class they're in: the same rule
+  (they own it, or it's assigned to a class they're in: the same rule
   as RLS), compares each pick with the real answer using `normalizeChoice`, and stores
   the score plus a per-card `answers` list. Answers for cards that no longer exist are
   dropped; if none are left (the owner rewrote the set mid-study), the route answers 409.
@@ -1216,34 +1223,35 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   (service role only). Logging never throws: a lost log line is only written to the
   server log.
 
-### Daily generation limits (#63)
+### Daily generation limits (#63, #133)
 
 - **Per role, per quota day** (Pacific time): the defaults are signed out 2, student 5,
   teacher 15 and admin no limit. They're stored in `app_settings` (server-only), and
-  admins change them in the **Daily limits** box on `/admin/usage`
+  admins change them alongside the overall cap in the **Daily limits** box on `/admin/usage`
   (`PUT /api/admin/limits`). Changes apply from the next request, without a redeploy, and
   each change is logged in `audit_log` (`settings_change`, from → to).
 - **Who's counted:** signed-in users by account. Signed-out visitors are counted by an
   HMAC-SHA256 of their IP (`x-forwarded-for`, set by Vercel), keyed with
   `IP_HASH_SECRET` or the service-role key, so IPs are never stored.
-- **No slipping past it with parallel requests:** `public.start_generation()` takes a lock
-  for that caller, counts today's finished guides plus requests still running, and then
-  either reserves a "running" log row (`success` null) or refuses. A refusal is logged as
-  `limit`, and the next Pacific midnight comes back as `resets_at`. Failed generations
-  don't use up guides, and a running row older than 2 minutes (a crashed request) stops
-  counting.
+- **Shared cap.** **Everyone combined** defaults to 20 attempts for all callers, including
+  admins and guests. It counts finished guides, failures after contacting the AI, and
+  unresolved reservations. A request that fails before reaching the AI releases its slot
+  when its outcome is logged. Unresolved reservations count until the quota day ends
+  because they may already have used the AI. The cap counts attempts, and an attempt
+  can make multiple model requests through retries or fallbacks.
+- **Parallel requests.** `public.start_generation()` locks the settings row while it
+  checks the limits and either reserves a running log row (`success` null) or records a
+  refusal. The AI runs after the reservation commits. The separate per-person guide
+  limit counts finished guides and running rows less than two minutes old.
 - **Failed guides that asked the AI have their own cap** (#41), the same size as the
   role's limit. Otherwise a guide that keeps failing (a photo with nothing to study in
   it, say) could be repeated all day on the shared AI quota. A failure counts when its
   log row has `requests`, so failures before the AI is asked (a file that's too big, a
   page that can't be read) and refusals don't. `start_generation()` says which limit
-  refused (`reason`: `guides` or `failures`).
-- **Over the limit:** 429 with *"You've reached today's limit of N study guides."*, or
-  for failures *"Too many of your study guides couldn't be made today, so new ones are
-  paused to save the AI's daily quota."* The
-  upload page adds when more can be made, in the user's own time zone. If the check
-  itself fails (database trouble), the guide is generated anyway: the limits are about
-  sharing the quota fairly, not security.
+  refused in the `reason` field (`guides`, `failures`, or `overall`).
+- **Over the limit.** The API returns 429 and the next Pacific midnight as `resets_at`.
+  The upload page explains which limit was reached and shows the reset in the user's
+  time zone. If the database can't reserve a slot, the API returns 503 before calling the AI.
 - The dashboard leaves out running requests and refusals, and shows refusals separately
   ("refused by the daily limits").
 
@@ -1315,7 +1323,7 @@ runs the game**, and the browsers talk through Supabase Realtime.
 
 | Table | Columns | Notes |
 |---|---|---|
-| `flashcard_sets` | `id`, `user_id` → `auth.users`, `title`, `source_filename`, `study_type`, `created_at` | `user_id` is null for legacy sets made before sign-in was required |
+| `flashcard_sets` | `id`, `user_id` → `auth.users` (not null, #131), `title`, `source_filename`, `study_type`, `created_at` | Every set has an owner (#131); the 28 legacy sets with no owner were removed on 2026-11-30 |
 | `flashcards` | `id`, `set_id` → `flashcard_sets` (cascade), `question`, `answer`, `options` (jsonb: 4 choices for multiple choice, `["True","False"]` for true or false, null for flashcards and identification; in a mixed quiz this is what tells the parts apart), `explanation` (1–300 chars, true or false only, #68), `source_excerpt` and `source_location` (the quote a card was made from and its page or line, #21; since `20261121000310`, only written: a trigger keeps them in `private.card_source_quotes`, #116), `position` | Indexed on `set_id`. Ids stay the same when a card is edited (#55); a card's quote is cleared when its question or answer changes |
 | `private.card_source_quotes` | `card_id` → `flashcards` (cascade, deferred), `excerpt`, `location` | The cards' quotes, once `20261121000310` is applied (#116). No grants: only `study_set_source()` reads them, and a trigger on `flashcards` writes them |
 | `profiles` | `id` → `auth.users` (cascade), `display_name`, `role`, `role_chosen_at`, `created_at` | `role_chosen_at` is for the sign-up role choice (#52) |
@@ -1368,8 +1376,7 @@ and geolocation access. Photo uploads use the file picker.
 
 | Table | Who | Can |
 |---|---|---|
-| `flashcard_sets` | Owner | Read, rename, delete their own sets. Renaming is the only change they can make: signed-in users may update the `title` column only (PR #84) |
-| `flashcard_sets` | Anyone | Read legacy sets with no owner |
+| `flashcard_sets` | Owner | Read, rename, delete their own sets. Renaming is the only change they can make: signed-in users may update the `title` column only (PR #84); ownerless legacy sets were removed and `user_id` is `NOT NULL` (#131) |
 | `flashcard_sets` | Students in a class | Read a set while it's assigned to a class they're in (#56) |
 | `flashcard_sets` | Admins | Read every set, and so its cards (#61); no extra write rights |
 | `flashcard_sets` | Anyone | **Insert: nobody** (saves go through `/api/save-set`); browsers have no insert grant either (PR #84) |
@@ -1411,9 +1418,36 @@ else. The host's browser holds the deck's answers (an honour system, also for a 
 Incoming messages are checked for shape and size, and the server's daily limits still apply
 to making a deck.
 
+## Error reporting (#136)
+
+- The browser captures uncaught errors and rejected promises in
+  `instrumentation-client.ts`. The app error boundary also reports client render
+  failures. A report includes only a fixed event kind, a broad app area, and a
+  built-in error type. The browser sends it to FlashForge without credentials
+  or a referrer. It never connects to Sentry directly.
+- `instrumentation.ts` observes uncaught Next.js server failures. The shared API
+  error helper and routes with their own generation or account error messages also
+  report handled server failures.
+  Expected errors such as invalid inputs, auth failures, and daily usage limits
+  are excluded.
+- `/api/error-reports` accepts small, same-origin browser reports and validates
+  all three fields before forwarding. Each page load deduplicates its reports.
+  The relay limits submissions per server instance without storing user IDs or IP
+  addresses. Sentry receives reports from the server with the event time and, when
+  available, the Git revision. Reports contain no raw messages, stacks, account
+  details, cookies, URLs, study text, or request data.
+- Set the Sentry Cloud `SENTRY_DSN` in Vercel to enable server reporting. Set
+  `NEXT_PUBLIC_ERROR_REPORTING_ENABLED=true` in the same environment and redeploy
+  to enable browser reporting. Configure a Sentry issue alert for the maintainers.
+  In a separate preview project, trigger synthetic browser and server errors.
+  Verify that both reach Sentry with only the expected fields and that the issue
+  alert reaches the maintainers before enabling production.
+
 ## 5. Testing
 
-- `npm test`: Vitest.
+- `npm test`: Vitest 5 (Node 22.12 or newer). `vitest.config.ts` sets React's automatic
+  JSX runtime with Vite's `oxc` option, since Vite 8 compiles TypeScript and JSX with Oxc
+  instead of esbuild.
   - Unit and route tests for roles, `/api/profile/role`, the class, assignment,
     attempt and class-results APIs, using `test-utils/fake-supabase.ts`. That's an
     in-memory client with unique keys (23505) and cascading deletes.
@@ -1517,8 +1551,6 @@ to making a deck.
   Failed guides that asked the AI have their own cap (#41). `/admin/usage`
   shows how close today is to the quota. Logging started on 2026-10-23, so there's no
   usage history before that.
-- **Legacy sets with no owner (28 of them) are publicly readable**, and nobody can edit
-  their cards.
 - **Text extraction:** a long document is sampled down to 30,000 characters, so the AI
   only sees part of it (#38); PDFs are read in the browser and only their text is sent
   (#44), so they can be up to 100 MB and 2,000 pages, but a scanned PDF over 4 MB can't be
@@ -1547,10 +1579,15 @@ to making a deck.
 - **The join-code guessing limit is per account** (10 wrong codes per 15 minutes).
   Someone with many Google accounts could guess faster. With about 887 million possible
   codes, that's still impractical, and #63 will add wider rate limits.
-- **Open dependency advisories** (`npm audit`, 2026-11-28):
+- **Open dependency advisories** (`npm audit`, 2026-11-30):
   - **`next` and `eslint-config-next` are on 16.4.6** (#127), which resolves all 17
     published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`).
-  - **Dev tools only:** `vitest` 3.2.7 still pulls in `tinypool` and `@vitest/mocker`
-    advisories, and `eslint-config-next` pulls in `fast-glob`, `micromatch` and
-    `braces` advisories. These only matter if someone controls our test or lint config,
-    and fixing them needs major-version upgrades.
+  - **Dependabot alerts and security updates are on (#135).** New advisories show up in
+    the repository's Security tab, and Dependabot opens a pull request into `dev` when
+    there's a fix. Its first ones patched `brace-expansion`, `minimatch` and
+    `source-map-js` (#166, #167, #171) and moved `vitest` from 3.2.7 to 5.1.2 (#169),
+    which drops `tinypool`. vitest 5 needs `@types/node` 22 or newer, so that moved from
+    20.19.43 to 22.20.7.
+  - **What's left:** `npm audit --omit=dev` reports nothing. With dev tools it reports
+    one high advisory in `zod` 4.5.2, which `eslint-config-next` pulls in through
+    `eslint-plugin-react-hooks`; it only runs during lint.

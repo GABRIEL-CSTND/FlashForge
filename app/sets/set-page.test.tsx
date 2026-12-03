@@ -19,6 +19,7 @@ const state = vi.hoisted(() => ({
   sharedSource: false,
   sourceCalls: [] as { p_set_id: string; p_class_item_id: string | null }[],
   apiCalls: [] as { path: string; init: unknown }[],
+  renameCalls: [] as { id: string; title: string }[],
   apiResult: null as null | ApiResult,
   // For tests that make more than one call: answers each call by path.
   respond: null as null | ((path: string, init: unknown) => ApiResult | Promise<ApiResult>),
@@ -50,6 +51,12 @@ vi.mock('@/lib/supabase', () => ({
       } : null };
     },
     from: (table: string) => ({
+      update: ({ title }: { title: string }) => ({
+        eq: async (_column: string, id: string) => {
+          state.renameCalls.push({ id, title });
+          return { error: null };
+        },
+      }),
       select: () => ({
         eq: (_column: string, id: string) =>
           table === 'flashcard_sets'
@@ -83,6 +90,7 @@ beforeEach(() => {
   state.assignmentError = false;
   state.sourceCalls = [];
   state.apiCalls = [];
+  state.renameCalls = [];
   state.apiResult = null;
   state.respond = null;
   state.role = 'student';
@@ -95,6 +103,21 @@ afterEach(() => {
 });
 
 describe('study set page', () => {
+  it('rejects an overlong name and lets the owner save a corrected name', async () => {
+    render(<SetPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename this set' }));
+    const field = screen.getByPlaceholderText('Study guide name');
+    fireEvent.change(field, { target: { value: 'x'.repeat(257) } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    expect(screen.getByText('Name must be 256 characters or fewer.')).toBeTruthy();
+    expect(state.renameCalls).toEqual([]);
+
+    fireEvent.change(field, { target: { value: '  Biology notes  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(screen.queryByPlaceholderText('Study guide name')).toBeNull());
+    expect(state.renameCalls).toEqual([{ id: SET_ID, title: 'Biology notes' }]);
+  });
+
   it('lets the owner edit cards and shows the saved cards afterwards', async () => {
     state.apiResult = {
       ok: true,
@@ -128,6 +151,64 @@ describe('study set page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect((await screen.findByRole('alert')).textContent).toBe('Card 1: write an answer.');
     expect(screen.getByRole('heading', { name: 'Edit cards' })).toBeTruthy();
+  });
+
+  it('stays in the Enter cards tab on the set page across consecutive card saves without switching back to study view, keeping returned card ids (#105)', async () => {
+    const NEW_1 = '00000000-0000-4000-8000-000000000099';
+    const NEW_2 = '00000000-0000-4000-8000-00000000009a';
+    let call = 0;
+    state.respond = () => {
+      call += 1;
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          cards:
+            call === 1
+              ? [
+                  { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 },
+                  { id: NEW_1, question: 'Gas released', answer: 'Oxygen', options: null, position: 1 },
+                ]
+              : [
+                  { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 },
+                  { id: NEW_1, question: 'Gas released', answer: 'Oxygen', options: null, position: 1 },
+                  { id: NEW_2, question: 'Fluid inside chloroplast', answer: 'Stroma', options: null, position: 2 },
+                ],
+        },
+      };
+    };
+    render(<SetPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit cards' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Enter cards' }));
+
+    fireEvent.change(screen.getByLabelText('Question / Definition'), { target: { value: 'Gas released' } });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), { target: { value: 'Oxygen' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    expect((await screen.findByTestId('card-saved-badge')).textContent).toContain('Card saved!');
+    expect(screen.getByRole('tab', { name: 'Enter cards' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Edit cards' })).toBeTruthy();
+    expect(screen.getByTestId('card-counter').textContent).toBe('2 cards');
+
+    fireEvent.change(screen.getByLabelText('Question / Definition'), { target: { value: 'Fluid inside chloroplast' } });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), { target: { value: 'Stroma' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    await waitFor(() => expect(state.apiCalls).toHaveLength(2));
+    expect(state.apiCalls[1]).toEqual({
+      path: `/api/sets/${SET_ID}/cards`,
+      init: {
+        method: 'PUT',
+        body: {
+          cards: [
+            { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll' },
+            { id: NEW_1, question: 'Gas released', answer: 'Oxygen' },
+            { question: 'Fluid inside chloroplast', answer: 'Stroma' },
+          ],
+        },
+      },
+    });
+    expect(screen.getByTestId('card-counter').textContent).toBe('3 cards');
   });
 
   it.each([['teacher'], ['admin']])('offers a %s who owns the set "Assign to class"', async (role) => {

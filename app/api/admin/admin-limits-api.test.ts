@@ -20,7 +20,7 @@ const USERS = {
   t1: { id: fakeUuid(), email: 'teacher@example.com', role: 'teacher' },
 };
 type Token = keyof typeof USERS;
-const LIMITS = { anonymous: 2, student: 5, teacher: 15, admin: null };
+const LIMITS = { anonymous: 2, student: 5, teacher: 15, admin: null, overall: 20 };
 let calls: Record<string, unknown>[];
 let rpcError: null | { code: string; message: string };
 
@@ -63,7 +63,7 @@ describe('PUT /api/admin/limits', () => {
   });
 
   it('saves the limits as the calling admin', async () => {
-    const limits = { anonymous: 0, student: 3, teacher: 10, admin: null };
+    const limits = { anonymous: 0, student: 3, teacher: 10, admin: null, overall: 12 };
     expect(await put('adm', { limits })).toEqual({ status: 200, body: { limits } });
     expect(calls).toEqual([{ p_actor_id: USERS.adm.id, p_limits: limits }]);
   });
@@ -75,6 +75,7 @@ describe('PUT /api/admin/limits', () => {
     ['a fraction', { ...LIMITS, student: 2.5 }],
     ['text', { ...LIMITS, student: '5' }],
     ['over 1000', { ...LIMITS, teacher: 1001 }],
+    ['an invalid shared cap', { ...LIMITS, overall: 2.5 }],
   ])('rejects %s without calling the database', async (_label, limits) => {
     expect(await put('adm', { limits })).toEqual({ status: 400, body: { error: INVALID } });
     expect(calls).toEqual([]);
@@ -94,9 +95,11 @@ describe('GET /api/admin/usage includes the limits', () => {
 });
 
 describe('limit rules', () => {
-  it('accepts null (no limit) and whole numbers 0-1000 for exactly the four roles', () => {
+  it('accepts null and whole numbers 0-1000, including older settings without the shared cap', () => {
     expect(parseGenerationLimits(LIMITS)).toEqual(LIMITS);
     expect(parseGenerationLimits({ anonymous: 0, student: 1000, teacher: null, admin: 7 })).toEqual({ anonymous: 0, student: 1000, teacher: null, admin: 7 });
+    expect(parseGenerationLimits({ ...LIMITS, overall: null })).toEqual({ ...LIMITS, overall: null });
+    expect(parseGenerationLimits({ ...LIMITS, overall: 0 })).toEqual({ ...LIMITS, overall: 0 });
     expect(parseGenerationLimits(null)).toBeNull();
     expect(parseGenerationLimits([1, 2, 3, 4])).toBeNull();
   });
@@ -114,6 +117,9 @@ describe('upload page error text', () => {
     const when = new Date(resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
     expect(generateErrorText(429, { error: limitMessage(5), resetsAt })).toBe(
       `You've reached today's limit of 5 study guides. You can make more after ${when}.`
+    );
+    expect(generateErrorText(429, { error: limitMessage(20, 'overall'), resetsAt })).toBe(
+      `FlashForge has reached its shared daily limit for AI study guides. You can make more after ${when}.`
     );
     expect(generateErrorText(503, { error: 'The AI is busy right now.', resetsAt })).toBe('The AI is busy right now.');
     expect(generateErrorText(429, { error: limitMessage(5), resetsAt: 'soon' })).toBe(limitMessage(5));

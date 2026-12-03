@@ -136,8 +136,8 @@ interface StudySet {
   studyType: StudyType;
 }
 
-// The set if this user may study it: they own it, it's a legacy set with no
-// owner, or it's assigned to a class they're in. Otherwise null.
+// The set if this user may study it: they own it, or it's assigned to a
+// class they're in (#131). Otherwise null.
 export async function findStudySet(
   userId: string,
   setId: string,
@@ -151,7 +151,7 @@ export async function findStudySet(
   if (error) throw error;
   if (!set) return null;
   const result = { id: set.id as string, studyType: toStudyType(set.study_type) };
-  if (set.user_id === null || set.user_id === userId) return result;
+  if (set.user_id === userId) return result;
 
   const { data: assigned, error: assignedError } = await client
     .from('assignments')

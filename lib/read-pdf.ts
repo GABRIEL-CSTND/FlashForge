@@ -6,7 +6,7 @@
 
 import { MAX_PDF_PAGES } from '@/lib/pdf-pages';
 
-export type PdfReadFailure = 'password' | 'too-many-pages' | 'unreadable';
+export type PdfReadFailure = 'reader-unavailable' | 'password' | 'too-many-pages' | 'unreadable';
 
 export class PdfReadError extends Error {
   constructor(
@@ -18,13 +18,23 @@ export class PdfReadError extends Error {
   }
 }
 
-// Let the page repaint (and the progress number change) between pages; reading a
-// long PDF in one go would freeze the tab.
+// Yield between batches so the browser can repaint. Message tasks avoid the delay
+// browsers add to timers in hidden tabs (#132).
 const REPAINT_EVERY = 4;
-const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const yieldToBrowser = () => new Promise<void>((resolve) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    port1.close();
+    port2.close();
+    resolve();
+  };
+  port2.postMessage(null);
+});
 
 export async function readPdfPages(file: Blob, onProgress?: (done: number, total: number) => void): Promise<string[]> {
-  const { getDocumentProxy } = await import('unpdf');
+  const { getDocumentProxy } = await import('unpdf').catch(() => {
+    throw new PdfReadError('reader-unavailable', 'The PDF reader could not be loaded.');
+  });
   let pdf: Awaited<ReturnType<typeof getDocumentProxy>>;
   try {
     pdf = await getDocumentProxy(new Uint8Array(await file.arrayBuffer()));
@@ -48,7 +58,7 @@ export async function readPdfPages(file: Blob, onProgress?: (done: number, total
       );
       page.cleanup();
       onProgress?.(n, total);
-      if (n % REPAINT_EVERY === 0) await nextTick();
+      if (n < total && n % REPAINT_EVERY === 0) await yieldToBrowser();
     }
     return pages;
   } catch (err) {
