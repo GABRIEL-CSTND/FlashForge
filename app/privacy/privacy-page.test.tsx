@@ -65,6 +65,8 @@ describe('Privacy page (#88)', () => {
     expect(screen.getByRole('heading', { name: '1. What We Store' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '2. Who Can See Your Data' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '3. Retention & Deletion Policy' })).toBeTruthy();
+    expect(screen.getByText(/FlashForge sends Sentry the type of error/)).toBeTruthy();
+    expect(screen.getByText(/Reports exclude account details/)).toBeTruthy();
   });
 
   // Facts an earlier draft got wrong. Check them against the code (RLS policies,

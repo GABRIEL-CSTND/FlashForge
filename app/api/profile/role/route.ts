@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { chooseOwnRole, getAuthedUser } from '@/lib/roles';
 import { isSelfSelectableRole } from '@/lib/role-types';
+import { reportHandledServerError } from '@/lib/report-server-error';
 
 // One-time role choice at sign-up (#52): a default student picks "student" or
 // "teacher" exactly once. Admin is never accepted here, and after the choice
@@ -29,6 +30,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ role });
   } catch (err) {
     console.error('[profile/role] failed:', err);
+    await reportHandledServerError('account', err);
     return NextResponse.json(
       { error: 'Something went wrong while saving your choice. Please try again.' },
       { status: 500 }

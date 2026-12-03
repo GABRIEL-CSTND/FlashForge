@@ -1409,6 +1409,31 @@ else. The host's browser holds the deck's answers (an honour system, also for a 
 Incoming messages are checked for shape and size, and the server's daily limits still apply
 to making a deck.
 
+## Error reporting (#136)
+
+- The browser captures uncaught errors and rejected promises in
+  `instrumentation-client.ts`. The app error boundary also reports client render
+  failures. A report includes only a fixed event kind, a broad app area, and a
+  built-in error type. The browser sends it to FlashForge without credentials
+  or a referrer. It never connects to Sentry directly.
+- `instrumentation.ts` observes uncaught Next.js server failures. The shared API
+  error helper and routes with their own generation or account error messages also
+  report handled server failures.
+  Expected errors such as invalid inputs, auth failures, and daily usage limits
+  are excluded.
+- `/api/error-reports` accepts small, same-origin browser reports and validates
+  all three fields before forwarding. Each page load deduplicates its reports.
+  The relay limits submissions per server instance without storing user IDs or IP
+  addresses. Sentry receives reports from the server with the event time and, when
+  available, the Git revision. Reports contain no raw messages, stacks, account
+  details, cookies, URLs, study text, or request data.
+- Set the Sentry Cloud `SENTRY_DSN` in Vercel to enable server reporting. Set
+  `NEXT_PUBLIC_ERROR_REPORTING_ENABLED=true` in the same environment and redeploy
+  to enable browser reporting. Configure a Sentry issue alert for the maintainers.
+  In a separate preview project, trigger synthetic browser and server errors.
+  Verify that both reach Sentry with only the expected fields and that the issue
+  alert reaches the maintainers before enabling production.
+
 ## 5. Testing
 
 - `npm test`: Vitest 5 (Node 22.12 or newer). `vitest.config.ts` sets React's automatic

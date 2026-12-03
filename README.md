@@ -63,6 +63,8 @@ Create `.env.local` in the project root. It's gitignored; never commit it.
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → `service_role` key | **Server only.** It bypasses RLS, so never use it in client code |
 | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Server only (`lib/gemini.ts`) |
 | `IP_HASH_SECRET` | Optional: any long random string | Server only. Key for hashing signed-out visitors' IPs for the daily limits (#63); defaults to the service-role key |
+| `SENTRY_DSN` | Optional. DSN for a FlashForge Sentry project | Server only. Enables server error reports (#136) |
+| `NEXT_PUBLIC_ERROR_REPORTING_ENABLED` | Optional. Set to `true` at build time alongside `SENTRY_DSN` | Enables browser error reports through FlashForge (#136) |
 
 > **Use a separate Gemini key for local development if you can.** The free tier allows
 > only about **20 requests per day** on the main model, and testing with the production
