@@ -87,13 +87,21 @@ begin
     jsonb_build_object('id', c1, 'question', 'Q1 edited', 'answer', 'A1 edited'),
     jsonb_build_object('id', c3, 'question', 'Q3 rewritten', 'answer', 'A3')
   ));
-  select string_agg(f.question || '=' || coalesce(f.source_excerpt, '-') || '/' || coalesce(f.source_location, '-'), ', ' order by f.position)
-    into got from public.flashcards f where f.set_id = sa;
-  insert into results values (13, 'quotes: a moved card keeps its quote, a rewritten one loses it',
-    'Q1 edited=The sentence for Q1./Page 1, Q3 rewritten=-/-', got);
   reset role;
 
+  -- Read quotes the same way the owner does before and after the #128 cutover.
   perform set_config('request.jwt.claims', json_build_object('sub', a, 'role', 'authenticated')::text, true);
+  execute 'set local role authenticated';
+  select string_agg(f.question || '=' || coalesce(q.excerpt, '-') || '/' || coalesce(q.location, '-'), ', ' order by f.position)
+    into got
+    from public.flashcards f
+    left join jsonb_to_recordset(public.study_set_source(sa) -> 'quotes') as q(id uuid, excerpt text, location text)
+      on q.id = f.id
+    where f.set_id = sa;
+  reset role;
+  insert into results values (13, 'quotes: a moved card keeps its quote, a rewritten one loses it',
+    'Q1 edited=The sentence for Q1./Page 1, Q3 rewritten=-/-', got);
+
   execute 'set local role authenticated';
   begin perform * from public.replace_set_cards(sa, a, '[]'::jsonb); ok := true;
   exception when others then ok := false; end;

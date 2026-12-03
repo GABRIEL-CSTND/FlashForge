@@ -1,4 +1,4 @@
--- #116: the cards' quotes are kept where only study_set_source() reads them
+-- #116, #128: the cards' quotes are kept where only study_set_source() reads them
 -- (20261121000310). Run against a database with the migrations applied and at
 -- least one user. The fixtures are rolled back.
 begin;
@@ -38,7 +38,7 @@ begin
   exception when insufficient_privilege then null;
   end;
   preview := public.study_set_source(target_set);
-  if jsonb_array_length(preview -> 'quotes') <> 2 then
+  if jsonb_array_length(preview -> 'quotes') is distinct from 2 then
     raise exception 'The owner cannot read the quotes';
   end if;
   reset role;
