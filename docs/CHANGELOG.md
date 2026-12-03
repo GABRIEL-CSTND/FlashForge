@@ -58,6 +58,10 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **See the cards in the Got it and Missed it piles (#149):** the top card on each
+  non-empty flashcard pile shows its term in the laptop layout. **View** on the pile label
+  or **View cards** below the phone tray opens a dialog listing the sorted cards with their
+  clues and terms. Forward-only assessments hide the pile terms and View buttons (#102).
 - **Error reporting (#136).** An optional Sentry integration reports browser and
   server failures without sending account details, study material, or raw error
   content. The Privacy page explains what these reports contain.
