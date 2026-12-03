@@ -61,7 +61,10 @@ begin
 
   update public.assignments set allow_source_material = false where id = class_item;
   execute 'set local role authenticated';
-  if public.study_set_source(target_set, class_item, true) is not null then raise exception 'File access survived turning sharing off'; end if;
+  if public.study_set_source(target_set, class_item) is not null
+    or public.study_set_source(target_set, class_item, true) is not null then
+    raise exception 'Source access survived turning sharing off';
+  end if;
   reset role;
   update public.assignments set allow_source_material = true where id = class_item;
 
