@@ -3,6 +3,8 @@ import { NextRequest } from 'next/server';
 import { createFakeSupabase, fakeUuid, type FakeDb } from '@/test-utils/fake-supabase';
 
 const fake = vi.hoisted(() => ({ current: null as null | ReturnType<typeof import('@/test-utils/fake-supabase').createFakeSupabase> }));
+const delivery = vi.hoisted(() => ({ schedule: vi.fn() }));
+vi.mock('@/lib/class-post-email', () => ({ scheduleClassPostEmails: delivery.schedule }));
 vi.mock('@/lib/supabase-admin', () => ({
   supabaseAdmin: {
     from: (t: string) => fake.current!.client.from(t),
@@ -12,6 +14,7 @@ vi.mock('@/lib/supabase-admin', () => ({
 }));
 
 import * as setAssignments from '@/app/api/teacher/sets/[id]/assignments/route';
+import * as classFiles from '@/app/api/teacher/classes/[id]/files/route';
 import * as classAssignment from '@/app/api/teacher/classes/[id]/assignments/[assignmentId]/route';
 import * as classRoute from '@/app/api/teacher/classes/[id]/route';
 import * as studentClasses from '@/app/api/student/classes/route';
@@ -34,6 +37,7 @@ const CLASSES = { a: fakeUuid(), b: fakeUuid(), theirs: fakeUuid() };
 let db: FakeDb;
 
 beforeEach(() => {
+  delivery.schedule.mockClear();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   fake.current = createFakeSupabase({
@@ -42,6 +46,7 @@ beforeEach(() => {
       flashcard_sets: { unique: [['id']], cascade: [{ table: 'assignments', column: 'set_id' }] },
       classes: { unique: [['id'], ['join_code']], cascade: [{ table: 'assignments', column: 'class_id' }, { table: 'class_members', column: 'class_id' }] },
       class_members: { unique: [['class_id', 'student_id']] },
+      class_files: { unique: [['id']], defaults: { id: fakeUuid, size_bytes: () => 5 } },
       assignments: {
         unique: [['id'], ['class_id', 'set_id']],
         defaults: { id: fakeUuid, created_at: () => new Date().toISOString(), due_at: () => null },
@@ -82,7 +87,38 @@ const assign = async (token: Token, setId: string, body: unknown) => json(await 
 const view = async (token: Token, setId: string) => json(await setAssignments.GET(req('GET', token), ctx({ id: setId })));
 const rows = () => db.rows.assignments;
 
+it('schedules mail after an authorized binary class file post and keeps upload quotas', async () => {
+  const upload = (token: Token, classId: string, filename = 'notes.txt') => {
+    const body = new FormData();
+    body.append('file', new File(['hello'], filename));
+    return classFiles.POST(new NextRequest('http://localhost/api/x', {
+      method: 'POST', body, headers: { authorization: `Bearer ${token}` },
+    }), ctx({ id: classId }));
+  };
+  expect((await upload('stu', CLASSES.a)).status).toBe(403);
+  expect((await upload('t2', CLASSES.a)).status).toBe(404);
+  expect((await upload('t1', CLASSES.a, 'notes.exe')).status).toBe(400);
+  db.failNext('class_files', 'insert', { code: 'PT413', message: 'full', hint: 'teacher' });
+  expect((await upload('t1', CLASSES.a)).status).toBe(413);
+  expect(delivery.schedule).not.toHaveBeenCalled();
+  const posted = await json(await upload('t1', CLASSES.a));
+  expect(posted).toMatchObject({ status: 201, body: { file: { name: 'notes.txt', size_bytes: 5 } } });
+  expect(posted.body.file).not.toHaveProperty('content_base64');
+  expect(db.rows.class_files[0].content_base64).toBe('aGVsbG8=');
+  expect(delivery.schedule).toHaveBeenCalledExactlyOnceWith(USERS.t1.id, [{
+    classId: CLASSES.a, postId: posted.body.file.id, category: 'file',
+  }]);
+});
+
 describe('assigning a set from its page', () => {
+  it('schedules only new posts and supplies their saved IDs', async () => {
+    db.rows.assignments.push({ id: fakeUuid(), class_id: CLASSES.a, set_id: SETS.bio });
+    const response = await assign('t1', SETS.bio, { classIds: [CLASSES.a, CLASSES.b], category: 'quiz' });
+    expect(response.status).toBe(201);
+    const newPost = rows().find((row) => row.class_id === CLASSES.b);
+    expect(delivery.schedule).toHaveBeenCalledWith(USERS.t1.id, [{ classId: CLASSES.b, postId: newPost?.id, category: 'quiz' }]);
+  });
+
   it('shows the teacher\'s classes and which already have the set', async () => {
     db.rows.assignments.push({ id: fakeUuid(), class_id: CLASSES.a, set_id: SETS.bio, due_at: inDays(3), created_at: NOW.toISOString() });
     const res = await view('t1', SETS.bio);

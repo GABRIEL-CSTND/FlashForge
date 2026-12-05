@@ -130,6 +130,9 @@ export default function PrivacyPage() {
             <strong className="text-ink">Class Assignments:</strong> When you join a class, the teacher of that class can see your name, email, and your scores on that class&apos;s assignments and quizzes (in their Grade Book). Practicing its learning materials isn&apos;t scored for the teacher. Teachers <em>cannot</em> view your private, unassigned sets or unrelated history.
           </p>
           <p>
+            <strong className="text-ink">Class emails.</strong> When class email notifications are enabled, FlashForge uses Resend to notify enrolled students at their verified email address. The email contains the kind of post and a link to My Classes. Study materials and file contents stay in FlashForge.
+          </p>
+          <p>
             <strong className="text-ink">Administrators:</strong> Admins can see every account&apos;s email, name and role, and change roles. They can open or delete any saved deck, and they see its owner&apos;s email. They can also see how many study guides each person has made with the AI. They can&apos;t see your History.
           </p>
           <p>

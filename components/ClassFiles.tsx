@@ -2,7 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { supabase } from '@/lib/supabase';
-import { FILE_ACCEPT, FILE_TYPES_TEXT, MAX_UPLOAD_BYTES } from '@/lib/sources';
+import { FILE_ACCEPT, FILE_TYPES_TEXT } from '@/lib/sources';
+import { apiFetch, errorMessage } from '@/lib/api-client';
+import { classFileName, CLASS_FILE_INVALID, CLASS_FILE_MAX_MB as MAX_MB, CLASS_FILE_ROOM_MB as ROOM_MB } from '@/lib/class-file-rules';
 
 interface ClassFile {
   id: string;
@@ -11,32 +13,6 @@ interface ClassFile {
 }
 
 const FILE_COLUMNS = 'id, name, size_bytes';
-const MAX_MB = MAX_UPLOAD_BYTES / 1024 / 1024;
-// The database's limit for all of a teacher's classes (private.class_file_room()).
-const ROOM_MB = 50;
-
-// Why a post was refused: PT413 means the room is full; its hint says whose.
-function postProblem(error: unknown) {
-  const { code, hint } = (error ?? {}) as { code?: string; hint?: string };
-  if (code !== 'PT413') return 'Could not post this file. Try again.';
-  return hint === 'everyone'
-    ? 'FlashForge has no room for more class files right now. Try again later.'
-    : `Your classes' files are full (${ROOM_MB} MB in all). Remove a file to post another.`;
-}
-
-function readBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const result = reader.result;
-      const content = typeof result === 'string' ? result.split(',', 2)[1] : undefined;
-      if (content) resolve(content);
-      else reject(new Error('Missing file content'));
-    };
-    reader.readAsDataURL(file);
-  });
-}
 
 function downloadFile(name: string, content: string) {
   const bytes = Uint8Array.from(atob(content), (character) => character.charCodeAt(0));
@@ -80,26 +56,27 @@ function FileList({ classId, canPost }: { classId: string; canPost: boolean }) {
   const post = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!selected || busy) return;
-    const name = selected.name.trim();
-    const validName = Array.from(name).length <= 200 && !/[\\/\u0000-\u001f\u007f]/.test(name)
-      && FILE_ACCEPT.split(',').some((extension) => name.toLowerCase().endsWith(extension));
-    if (!validName || selected.size === 0 || selected.size > MAX_UPLOAD_BYTES) {
-      setFeedback({ error: true, text: `Choose a non-empty ${FILE_TYPES_TEXT} up to ${MAX_MB} MB, with a file name up to 200 characters.` });
+    if (!classFileName(selected)) {
+      setFeedback({ error: true, text: CLASS_FILE_INVALID });
       return;
     }
     setBusy('posting');
     setFeedback(null);
     try {
-      const content = await readBase64(selected);
-      const { data, error } = await supabase.from('class_files')
-        .insert({ class_id: classId, name, content_base64: content }).select(FILE_COLUMNS).single();
-      if (error || !data) throw error;
+      const body = new FormData();
+      body.append('file', selected);
+      const result = await apiFetch(`/api/teacher/classes/${classId}/files`, { method: 'POST', body });
+      const data = result.data.file as ClassFile | undefined;
+      if (!result.ok || !data) {
+        setFeedback({ error: true, text: errorMessage(result.data, 'Could not post this file. Try again.') });
+        return;
+      }
       setFiles((current) => [data, ...(current ?? [])]);
       if (chooser.current) chooser.current.value = '';
       setSelected(null);
       setFeedback({ error: false, text: `${data.name} was posted.` });
-    } catch (error) {
-      setFeedback({ error: true, text: postProblem(error) });
+    } catch {
+      setFeedback({ error: true, text: 'Could not post this file. Try again.' });
     } finally {
       setBusy(null);
     }

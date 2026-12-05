@@ -119,7 +119,8 @@ export async function assignSet(
   category: ClassContentCategory,
   allowSourceMaterial: boolean,
   allowBack: boolean,
-  client: SupabaseClient = supabaseAdmin
+  client: SupabaseClient = supabaseAdmin,
+  onAssigned?: (post: { classId: string; postId: string }) => void,
 ): Promise<AssignResult> {
   if (!(await ownsSet(teacherId, setId, client))) return { ok: false, reason: 'set-not-found' };
 
@@ -135,10 +136,14 @@ export async function assignSet(
   const assigned: string[] = [];
   const alreadyAssigned: string[] = [];
   for (const classId of unique) {
-    const { error: insertError } = await client
+    const { data, error: insertError } = await client
       .from('assignments')
-      .insert({ class_id: classId, set_id: setId, due_at: dueAt, category, allow_source_material: allowSourceMaterial, allow_back: allowBack });
-    if (!insertError) assigned.push(classId);
+      .insert({ class_id: classId, set_id: setId, due_at: dueAt, category, allow_source_material: allowSourceMaterial, allow_back: allowBack })
+      .select('id').single();
+    if (!insertError) {
+      assigned.push(classId);
+      onAssigned?.({ classId, postId: data.id });
+    }
     else if (insertError.code === '23505') alreadyAssigned.push(classId);
     else throw insertError;
   }

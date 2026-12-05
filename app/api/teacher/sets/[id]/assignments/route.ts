@@ -6,6 +6,9 @@ import { parseDueAt } from '@/lib/due-dates';
 import { isClassContentCategory } from '@/lib/classes-shared';
 import { assignSet, getSetAssignments } from '@/lib/assignments';
 import { errorResponse, notFound, readJsonBody } from '@/lib/route-helpers';
+import { scheduleClassPostEmails, type ClassEmailPost } from '@/lib/class-post-email';
+
+export const maxDuration = 60;
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -55,9 +58,15 @@ export async function POST(req: NextRequest, { params }: Context) {
     if (category === 'material' && !allowBack) {
       return NextResponse.json({ error: 'Learning materials always allow going back.' }, { status: 400 });
     }
-    const result = await assignSet(user.id, id, classIds, due.dueAt, category, allowSourceMaterial, allowBack);
-    if (!result.ok) return notFound(result.reason === 'set-not-found' ? 'Study set' : 'Class');
-    return NextResponse.json(result, { status: result.assigned.length > 0 ? 201 : 200 });
+    const posts: ClassEmailPost[] = [];
+    try {
+      const result = await assignSet(user.id, id, classIds, due.dueAt, category, allowSourceMaterial, allowBack, undefined,
+        (post) => posts.push({ ...post, category }));
+      if (!result.ok) return notFound(result.reason === 'set-not-found' ? 'Study set' : 'Class');
+      return NextResponse.json(result, { status: result.assigned.length > 0 ? 201 : 200 });
+    } finally {
+      scheduleClassPostEmails(user.id, posts);
+    }
   } catch (err) {
     return errorResponse(err, 'teacher/sets/[id]/assignments POST');
   }

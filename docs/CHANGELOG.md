@@ -58,6 +58,9 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Student email notifications.** FlashForge can email enrolled students about
+  new assignments, quizzes, learning materials, and class files. Delivery requires
+  a verified sender domain and configured Resend credentials.
 - **Error reporting (#136).** An optional Sentry integration reports browser and
   server failures without sending account details, study material, or raw error
   content. The Privacy page explains what these reports contain.
