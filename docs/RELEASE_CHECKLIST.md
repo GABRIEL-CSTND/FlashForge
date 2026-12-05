@@ -41,3 +41,15 @@ For recovery, follow Supabase's restore guide against a separate project first.
 Restore project settings and Storage objects separately as needed, and reapply
 any custom changes to managed schemas, including FlashForge's signup trigger on
 `auth.users`. [Supabase restore guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore)
+
+## Admin access review (#138)
+
+The December 6, 2026 production review verified that four of 14 FlashForge
+accounts had admin access. The review decision was to retain all four admins.
+No account roles changed.
+
+For future reviews, confirm who needs admin access in **Admin → Users** and agree
+on each person's role before making changes. Use that page to change an approved
+account to **Teacher** or **Student**. FlashForge records role changes in its
+audit log and prevents removing the last admin. Record the review outcome without
+including account names or email addresses in the repository.
