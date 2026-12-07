@@ -42,6 +42,37 @@ Restore project settings and Storage objects separately as needed, and reapply
 any custom changes to managed schemas, including FlashForge's signup trigger on
 `auth.users`. [Supabase restore guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore)
 
+## Private card quotes cutover (#128)
+
+Complete these steps in the same release window as [#87](https://github.com/GABRIEL-CSTND/FlashForge/issues/87).
+
+1. Confirm the production backup above is complete. Deploy the release from `main`
+   and verify that the live build reads quotes through `study_set_source()`.
+   The pre-migration function still serves quotes to the new build.
+2. From the repository root, apply only the private quotes migration to the
+   verified production project. Supabase CLI 3.5 uses `--remote` for the target.
+
+   ```bash
+   npx supabase@3.5.0 db query --remote="$FLASHFORGE_PROJECT_REF" \
+     --file supabase/migrations/20261121000310_private_card_quotes.sql
+   ```
+
+3. Run every SQL check under `supabase/tests/` against production with the same
+   `db query` command, one file at a time. The test fixtures roll back. For checks
+   that return expected and actual values, compare every row. Pay particular
+   attention to `card-quotes-private-check.sql`, `class-source-material-check.sql`,
+   and `sets-editing-check.sql`.
+4. Use a test assessment on the live site. Verify that the set owner sees quotes,
+   an enrolled student sees them with source sharing enabled, and the same student
+   sees no source material after sharing is turned off and the assessment is reopened.
+5. Record the actual application date in the [migration log](../supabase/README.md#migration-log)
+   and mark [#128](https://github.com/GABRIEL-CSTND/FlashForge/issues/128) complete
+   after the database and live checks pass.
+
+After the migration commits, use a build that reads quotes through
+`study_set_source()` for an app rollback. An older build reads the emptied card
+columns and needs a coordinated database restore to show quotes again.
+
 ## Admin access review (#138)
 
 The December 6, 2026 production review verified that four of 14 FlashForge
