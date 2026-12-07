@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   } | null,
   pathname: '/classes',
   classes: [] as StudentClassPostSource[],
+  adminInbox: [] as { id: string; actor_id: string; action: string; occurred_at: string; read_at: string | null }[],
   channelListeners: [] as { event: string; filter: Record<string, unknown>; callback: ChannelCallback }[],
   removeChannelCalls: 0,
 }));
@@ -28,9 +29,17 @@ vi.mock('@/components/ProfileProvider', () => ({
   useProfile: () => ({ profile: state.profile }),
 }));
 vi.mock('@/lib/api-client', () => ({
-  apiFetch: vi.fn(async (path: string) => {
+  apiFetch: vi.fn(async (path: string, init?: { method: string; body: { ids: string[] } }) => {
     if (path === '/api/student/classes') {
       return { ok: true, status: 200, data: { classes: state.classes } };
+    }
+    if (path === '/api/admin/notifications') {
+      if (init?.method === 'POST') {
+        state.adminInbox = state.adminInbox.map((item) => init.body.ids.includes(item.id)
+          ? { ...item, read_at: new Date().toISOString() }
+          : item);
+      }
+      return { ok: true, status: 200, data: { notifications: state.adminInbox } };
     }
     return { ok: false, status: 404, data: { error: 'Not found' } };
   }),
@@ -106,6 +115,7 @@ beforeEach(() => {
   state.profile = { role: 'student', roleChosenAt: '2026-10-20', displayName: 'Sam Student' };
   state.pathname = '/classes';
   state.classes = structuredClone(SAMPLE_CLASSES);
+  state.adminInbox = [];
   state.channelListeners = [];
   state.removeChannelCalls = 0;
   localStorage.clear();
@@ -311,6 +321,40 @@ describe('student notification bell (#110)', () => {
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole('region', { name: 'New from your teachers' })).toBeNull();
   });
+});
+
+it('shows admins an inbox with server-persisted read status and clears it on account change', async () => {
+  state.profile = { role: 'admin', roleChosenAt: '2026-10-20', displayName: 'Admin' };
+  const registration = {
+    id: 'registration', actor_id: 'student-1', action: 'New user registered', occurred_at: new Date().toISOString(), read_at: null,
+  };
+  state.adminInbox = [{ ...registration, id: 'signin', action: 'Signed in' }, registration];
+  const view = render(<CardBox />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Admin notifications (2 unread)' }));
+  const panel = screen.getByRole('region', { name: 'Admin notifications' });
+  expect(within(panel).getByText('New user registered')).toBeTruthy();
+
+  fireEvent.click(within(panel).getByRole('button', { name: 'Mark as read: New user registered' }));
+  await screen.findByRole('button', { name: 'Admin notifications (1 unread)' });
+  fireEvent.click(within(panel).getByRole('button', { name: 'Mark all as read' }));
+  await screen.findByRole('button', { name: 'Admin notifications' });
+  expect(state.adminInbox.every((item) => item.read_at)).toBe(true);
+
+  view.unmount();
+  const nextView = render(<CardBox />);
+  fireEvent.click(screen.getByRole('button', { name: 'Admin notifications' }));
+  expect(await screen.findByText('New user registered')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Mark all as read' })).toBeNull();
+  state.adminInbox = [{ ...registration, id: 'study', action: 'Completed a study attempt' }, ...state.adminInbox];
+  fireEvent.focus(window);
+  await screen.findByRole('button', { name: 'Admin notifications (1 unread)' });
+  expect(screen.getByText('Completed a study attempt')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Mark as read: New user registered' })).toBeNull();
+  state.user = { id: 'another-admin', email: 'another@example.com' };
+  state.adminInbox = [];
+  nextView.rerender(<CardBox />);
+  expect(screen.queryByText('New user registered')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Admin notifications' }).getAttribute('aria-expanded')).toBe('false');
 });
 
 describe('student-notifications helpers (#110)', () => {

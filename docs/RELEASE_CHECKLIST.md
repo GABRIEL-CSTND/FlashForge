@@ -104,14 +104,15 @@ Start this rollout after the feature PR has been reviewed and merged into `dev`.
    reviewed code. Set `CLASS_NOTIFICATIONS_SITE_URL` to the live FlashForge URL.
    Record the production migration date in the Supabase migration log.
 
-## Admin activity emails (#182)
+## Admin activity notifications (#182)
 
 Roll out after the PR is reviewed and merged. Test with a separate Supabase
 environment and its own Vercel deployment and secret before enabling production.
 
 1. Apply `supabase/migrations/20261207000100_admin_activity_email.sql`. Run
-   `supabase/tests/admin-activity-email-check.sql` in the test database. Activity
-   collection starts disabled, and the migration does not send email.
+   `supabase/tests/admin-activity-email-check.sql` in the test database. Email
+   delivery starts disabled. The in-app inbox starts collecting when
+   the migration is applied and keeps the latest 100 alerts per admin.
 2. Configure Vercel with the shared Resend key, verified sender, and HTTPS site
    URL from the student email setup. Set `ADMIN_NOTIFICATIONS_SECRET` to a
    random secret of at least 32 bytes (for example, `openssl rand -hex 32`).
@@ -150,15 +151,17 @@ environment and its own Vercel deployment and secret before enabling production.
    ```
 
 4. Register a test Google account and complete a study attempt in the test
-   environment. Verify the registration and activity emails in a verified test
-   admin's inbox. Search by the account ID under **Admin → Users**. Confirm the
-   test user and an unverified admin receive no admin alerts.
+   environment. Verify both events in the admin notification bell and in a
+   verified test admin's email inbox. Confirm the badge clears after marking
+   alerts as read and stays clear in a second browser after refreshing. Search
+   by the account ID under **Admin → Users**. Confirm the test user has no admin
+   bell and an unverified admin receives in-app alerts only.
 5. Repeat the setup for the production release after the test passes. For
    delivery troubleshooting, check the Vercel function logs, Resend dashboard,
    and status counts in `private.admin_activity_email_queue`. The sender retries
    for up to 23 hours after the first claim. Queue records expire after seven days
-   while the worker is running. To pause collection and new sends, set `enabled`
-   to `false`. To remove the schedule, run
+   while the worker is running. To pause email collection and new email sends,
+   set `enabled` to `false`. To remove the schedule, run
    `select cron.unschedule('flashforge-admin-activity-email');` as the owner.
 
 Activity covers registrations, new sign-in sessions, profile changes, saved study

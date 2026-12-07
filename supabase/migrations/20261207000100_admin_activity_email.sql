@@ -1,7 +1,7 @@
 begin;
 
--- Enable collection explicitly after deploying the sender. This prevents old
--- activity accumulating before the project is ready to send email.
+-- Enable the email queue explicitly after deploying the sender. The in-app
+-- inbox starts collecting when this migration is applied.
 create table private.admin_activity_email_settings (
   singleton boolean primary key default true check (singleton),
   enabled boolean not null default false
@@ -25,24 +25,54 @@ create index admin_activity_email_pending_idx on private.admin_activity_email_qu
 create index admin_activity_email_actor_idx on private.admin_activity_email_queue (actor_id);
 create index admin_activity_email_recipient_idx on private.admin_activity_email_queue (recipient_id);
 
-revoke all on private.admin_activity_email_settings, private.admin_activity_email_queue from public, anon, authenticated;
+create table private.admin_activity_inbox (
+  id uuid primary key default gen_random_uuid(),
+  actor_id uuid references auth.users(id) on delete cascade,
+  recipient_id uuid not null references public.profiles(id) on delete cascade,
+  action text not null,
+  occurred_at timestamptz not null,
+  read_at timestamptz
+);
+create index admin_activity_inbox_recipient_idx on private.admin_activity_inbox (recipient_id, occurred_at desc, id desc);
+create index admin_activity_inbox_actor_idx on private.admin_activity_inbox (actor_id);
 
-create function public.queue_admin_activity_email(p_actor_id uuid, p_action text)
+revoke all on private.admin_activity_email_settings, private.admin_activity_email_queue, private.admin_activity_inbox
+  from public, anon, authenticated;
+
+create function public.queue_admin_activity(p_actor_id uuid, p_action text)
 returns void language plpgsql security definer set search_path = '' as $$
+declare
+  event_time timestamptz := clock_timestamp();
 begin
+  insert into private.admin_activity_inbox (actor_id, recipient_id, action, occurred_at)
+  select p_actor_id, p.id, p_action, event_time from public.profiles p where p.role = 'admin';
+
+  -- Keep the most recent 100 alerts per admin without depending on the email job.
+  delete from private.admin_activity_inbox n using (
+    select older.id from public.profiles p
+    cross join lateral (
+      select i.id from private.admin_activity_inbox i where i.recipient_id = p.id
+      order by i.occurred_at desc, i.id desc offset 100
+    ) older where p.role = 'admin'
+  ) expired where n.id = expired.id;
+
   if not exists (select from private.admin_activity_email_settings where singleton and enabled) then return; end if;
 
-  insert into private.admin_activity_email_queue (actor_id, recipient_id, recipient_email_hash, action)
-  select p_actor_id, recipients.id, sha256(convert_to(recipients.email, 'UTF8')), p_action
-  from (
-    select distinct on (lower(btrim(u.email))) p.id, lower(btrim(u.email)) as email
-    from public.profiles p join auth.users u on u.id = p.id
-    where p.role = 'admin' and u.email_confirmed_at is not null and u.deleted_at is null and btrim(u.email) <> ''
-    order by lower(btrim(u.email)), p.id
-  ) recipients;
+  begin
+    insert into private.admin_activity_email_queue (actor_id, recipient_id, recipient_email_hash, action, occurred_at)
+    select p_actor_id, recipients.id, sha256(convert_to(recipients.email, 'UTF8')), p_action, event_time
+    from (
+      select distinct on (lower(btrim(u.email))) p.id, lower(btrim(u.email)) as email
+      from public.profiles p join auth.users u on u.id = p.id
+      where p.role = 'admin' and u.email_confirmed_at is not null and u.deleted_at is null and btrim(u.email) <> ''
+      order by lower(btrim(u.email)), p.id
+    ) recipients;
+  exception when others then
+    raise warning 'admin activity email enqueue failed (%)', sqlstate;
+  end;
 exception when others then
   -- A notification failure must never stop registration or roll back activity.
-  raise warning 'admin activity email enqueue failed (%)', sqlstate;
+  raise warning 'admin activity enqueue failed (%)', sqlstate;
 end;
 $$;
 
@@ -89,7 +119,7 @@ begin
   end case;
 
   if activity is not null and (actor is not null or activity = 'Deleted an account') then
-    perform public.queue_admin_activity_email(actor, activity);
+    perform public.queue_admin_activity(actor, activity);
   end if;
   return null;
 exception when others then
@@ -189,12 +219,32 @@ returns void language sql security definer set search_path = '' as $$
   where q.id = p_id and q.lease = p_lease and q.status = 'pending';
 $$;
 
+create function public.list_admin_activity_inbox(p_recipient_id uuid)
+returns table (id uuid, actor_id uuid, action text, occurred_at timestamptz, read_at timestamptz)
+language sql stable security definer set search_path = '' as $$
+  select i.id, i.actor_id, i.action, i.occurred_at, i.read_at
+  from private.admin_activity_inbox i
+  join public.profiles p on p.id = i.recipient_id and p.role = 'admin'
+  where i.recipient_id = p_recipient_id
+  order by i.occurred_at desc, i.id desc
+  limit 100;
+$$;
+
+create function public.mark_admin_activity_read(p_recipient_id uuid, p_ids uuid[])
+returns void language sql security definer set search_path = '' as $$
+  update private.admin_activity_inbox i set read_at = now()
+  where i.recipient_id = p_recipient_id and i.id = any(p_ids) and i.read_at is null
+    and exists (select from public.profiles p where p.id = p_recipient_id and p.role = 'admin');
+$$;
+
 revoke all on function private.capture_admin_activity() from public, anon, authenticated;
-revoke all on function public.queue_admin_activity_email(uuid, text) from public, anon, authenticated;
+revoke all on function public.queue_admin_activity(uuid, text) from public, anon, authenticated;
 revoke all on function public.claim_admin_activity_emails() from public, anon, authenticated;
 revoke all on function public.finish_admin_activity_email(uuid, uuid, text, integer) from public, anon, authenticated;
-grant execute on function public.queue_admin_activity_email(uuid, text), public.claim_admin_activity_emails(),
-  public.finish_admin_activity_email(uuid, uuid, text, integer) to service_role;
+revoke all on function public.list_admin_activity_inbox(uuid), public.mark_admin_activity_read(uuid, uuid[]) from public, anon, authenticated;
+grant execute on function public.queue_admin_activity(uuid, text), public.claim_admin_activity_emails(),
+  public.finish_admin_activity_email(uuid, uuid, text, integer), public.list_admin_activity_inbox(uuid),
+  public.mark_admin_activity_read(uuid, uuid[]) to service_role;
 
 -- Let admins look up the account ID in an alert using the existing Users search.
 create or replace function public.admin_list_users(p_search text default null, p_limit int default 100)

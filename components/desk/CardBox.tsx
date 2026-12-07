@@ -7,6 +7,7 @@ import { useProfile } from '@/components/ProfileProvider';
 import { canUseTeacherTools, type Role } from '@/lib/role-types';
 import FullscreenToggle from './FullscreenToggle';
 import NotificationBell from './NotificationBell';
+import AdminNotificationBell from './AdminNotificationBell';
 
 export interface CardBoxTab {
   label: string;
@@ -73,7 +74,9 @@ export default function CardBox() {
           FlashForge
         </Link>
         <div className="flex items-center gap-2">
-          <NotificationBell />
+          {user && profile?.role === 'admin'
+            ? <AdminNotificationBell key={user.id} />
+            : <NotificationBell />}
           <Link
             href="/play"
             aria-current={isActive(pathname, '/play') ? 'page' : undefined}

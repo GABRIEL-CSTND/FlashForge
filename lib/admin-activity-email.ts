@@ -6,12 +6,11 @@ import { supabaseAdmin } from '@/lib/supabase-admin';
 type RouteActivity = 'Saved a study set' | 'Edited study cards' | 'Chose an account role'
   | 'Left a class' | 'Removed a student from a class';
 
-export function scheduleAdminActivityEmail(actorId: string, action: RouteActivity) {
-  if (!process.env.ADMIN_NOTIFICATIONS_SECRET) return;
+export function scheduleAdminActivity(actorId: string, action: RouteActivity) {
   try {
     after(async () => {
       try {
-        const { error } = await supabaseAdmin.rpc('queue_admin_activity_email', {
+        const { error } = await supabaseAdmin.rpc('queue_admin_activity', {
           p_actor_id: actorId, p_action: action,
         });
         if (error) console.error('[admin-activity-email] Could not queue an event.');

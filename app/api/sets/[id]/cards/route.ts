@@ -4,7 +4,7 @@ import { isUuid } from '@/lib/ids';
 import { validateCards } from '@/lib/card-rules';
 import { getOwnedSet, replaceSetCards, SetCardsError } from '@/lib/sets';
 import { errorResponse, notFound, readJsonBody } from '@/lib/route-helpers';
-import { scheduleAdminActivityEmail } from '@/lib/admin-activity-email';
+import { scheduleAdminActivity } from '@/lib/admin-activity-email';
 
 // Save the owner's edited cards (#55): { cards: [{ id?, question, answer, options? }] }
 // in the order they should appear. Cards without an id are new; existing
@@ -25,7 +25,7 @@ export async function PUT(req: NextRequest, { params }: { params: Promise<{ id: 
 
     try {
       const cards = await replaceSetCards(user.id, set.id, result.cards);
-      scheduleAdminActivityEmail(user.id, 'Edited study cards');
+      scheduleAdminActivity(user.id, 'Edited study cards');
       return NextResponse.json({ cards });
     } catch (err) {
       if (err instanceof SetCardsError && err.kind === 'not-found') return notFound('Study set');

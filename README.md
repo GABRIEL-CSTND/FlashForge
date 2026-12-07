@@ -65,7 +65,7 @@ Create `.env.local` in the project root. It's gitignored; never commit it.
 | `RESEND_API_KEY` | Optional. API key for the team's Resend project | Server only. Shared by student and admin email notifications |
 | `CLASS_NOTIFICATIONS_FROM` | Optional. Sender address on a verified Resend domain | Server only. Shared From address for notification emails |
 | `CLASS_NOTIFICATIONS_SITE_URL` | Optional. Public HTTPS URL for FlashForge | Server only. Base URL for notification links |
-| `ADMIN_NOTIFICATIONS_SECRET` | Optional. Random secret shared with Supabase Vault | Server only. Authenticates the [admin email job](docs/RELEASE_CHECKLIST.md#admin-activity-emails-182) |
+| `ADMIN_NOTIFICATIONS_SECRET` | Optional. Random secret shared with Supabase Vault | Server only. Authenticates the [admin email job](docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
 | `IP_HASH_SECRET` | Optional: any long random string | Server only. Key for hashing signed-out visitors' IPs for the daily limits (#63); defaults to the service-role key |
 | `SENTRY_DSN` | Optional. DSN for a FlashForge Sentry project | Server only. Enables server error reports (#136) |
 | `NEXT_PUBLIC_ERROR_REPORTING_ENABLED` | Optional. Set to `true` at build time alongside `SENTRY_DSN` | Enables browser error reports through FlashForge (#136) |

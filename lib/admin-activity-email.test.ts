@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { POST } from '@/app/api/internal/admin-activity-email/route';
-import { scheduleAdminActivityEmail } from './admin-activity-email';
+import { scheduleAdminActivity } from './admin-activity-email';
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn(), after: vi.fn() }));
 vi.mock('@/lib/supabase-admin', () => ({ supabaseAdmin: { rpc: mocks.rpc } }));
@@ -83,14 +83,14 @@ it('sends a private alert and uses the same idempotency key when retrying a rate
   });
 });
 
-it('queues successful server actions after the response and contains queue failures', async () => {
-  configure();
+it('queues activity after the response without email configuration and contains queue failures', async () => {
+  vi.stubEnv('ADMIN_NOTIFICATIONS_SECRET', '');
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   mocks.rpc.mockRejectedValueOnce(new Error('temporary failure'));
-  scheduleAdminActivityEmail('account-1', 'Edited study cards');
+  scheduleAdminActivity('account-1', 'Edited study cards');
   expect(mocks.rpc).not.toHaveBeenCalled();
   await mocks.after.mock.calls[0][0]();
-  expect(mocks.rpc).toHaveBeenCalledWith('queue_admin_activity_email', {
+  expect(mocks.rpc).toHaveBeenCalledWith('queue_admin_activity', {
     p_actor_id: 'account-1', p_action: 'Edited study cards',
   });
   expect(log).toHaveBeenCalled();
