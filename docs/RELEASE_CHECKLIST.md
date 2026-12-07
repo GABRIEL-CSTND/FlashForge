@@ -41,3 +41,65 @@ For recovery, follow Supabase's restore guide against a separate project first.
 Restore project settings and Storage objects separately as needed, and reapply
 any custom changes to managed schemas, including FlashForge's signup trigger on
 `auth.users`. [Supabase restore guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore)
+
+## Private card quotes cutover (#128)
+
+Complete these steps in the same release window as [#87](https://github.com/GABRIEL-CSTND/FlashForge/issues/87).
+
+1. Confirm the production backup above is complete. Deploy the release from `main`
+   and verify that the live build reads quotes through `study_set_source()`.
+   The pre-migration function still serves quotes to the new build.
+2. From the repository root, apply only the private quotes migration to the
+   verified production project. Supabase CLI 3.5 uses `--remote` for the target.
+
+   ```bash
+   npx supabase@3.5.0 db query --remote="$FLASHFORGE_PROJECT_REF" \
+     --file supabase/migrations/20261121000310_private_card_quotes.sql
+   ```
+
+3. Run every SQL check under `supabase/tests/` against production with the same
+   `db query` command, one file at a time. The test fixtures roll back. For checks
+   that return expected and actual values, compare every row. Pay particular
+   attention to `card-quotes-private-check.sql`, `class-source-material-check.sql`,
+   and `sets-editing-check.sql`.
+4. Use a test assessment on the live site. Verify that the set owner sees quotes,
+   an enrolled student sees them with source sharing enabled, and the same student
+   sees no source material after sharing is turned off and the assessment is reopened.
+5. Record the actual application date in the [migration log](../supabase/README.md#migration-log)
+   and mark [#128](https://github.com/GABRIEL-CSTND/FlashForge/issues/128) complete
+   after the database and live checks pass.
+
+After the migration commits, use a build that reads quotes through
+`study_set_source()` for an app rollback. An older build reads the emptied card
+columns and needs a coordinated database restore to show quotes again.
+
+## Admin access review (#138)
+
+The December 6, 2026 production review verified that four of 14 FlashForge
+accounts had admin access. The review decision was to retain all four admins.
+No account roles changed.
+
+For future reviews, confirm who needs admin access in **Admin → Users** and agree
+on each person's role before making changes. Use that page to change an approved
+account to **Teacher** or **Student**. FlashForge records role changes in its
+audit log and prevents removing the last admin. Record the review outcome without
+including account names or email addresses in the repository.
+
+## Student email notifications
+
+Start this rollout after the feature PR has been reviewed and merged into `dev`.
+
+1. Apply `supabase/migrations/20261206000100_class_post_email_recipients.sql` to the
+   database used by the test deployment. Run `supabase/tests/class-post-email-check.sql`
+   there to check recipient eligibility and access restrictions.
+2. Verify the sending domain in the team's Resend project. In Vercel **Preview**,
+   set `RESEND_API_KEY`, `CLASS_NOTIFICATIONS_FROM`, and `CLASS_NOTIFICATIONS_SITE_URL`.
+   Set `CLASS_NOTIFICATIONS_SITE_URL` to the HTTPS address students should visit
+   from Preview emails. Store the API key in Vercel.
+3. Deploy Preview and post a new assignment and a class file in a test class.
+   Confirm that a verified enrolled student receives each email and can follow
+   the link to My Classes.
+4. For the release to `main`, apply the migration to production if it is still
+   pending, then set the three variables in Vercel **Production** and deploy the
+   reviewed code. Set `CLASS_NOTIFICATIONS_SITE_URL` to the live FlashForge URL.
+   Record the production migration date in the Supabase migration log.

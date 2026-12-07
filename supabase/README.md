@@ -45,18 +45,15 @@ soon as it's applied.
 | `20261121000110_guide_source_files_room.sql` | #111 (PR #121 review) | 2026-11-21 |
 | `20261121000200_class_content_categories.sql` | #115 (PR #122) | Found applied on 2026-11-21, before the PR was merged |
 | `20261121000300_class_source_material.sql` | #116 (PR #123) | 2026-11-21 |
+| `20261121000310_private_card_quotes.sql` | #128, #116 (PR #123) | Pending the [production cutover](../docs/RELEASE_CHECKLIST.md#private-card-quotes-cutover-128) |
 | `20261121000400_class_file_posts.sql` | #112 (PR #124) | 2026-11-21 |
 | `20261128000100_assignment_allow_back.sql` | #102 | Found applied on 2026-11-28, before the PR was merged |
 | `20261128000200_remove_ownerless_sets.sql` | #131 (PR #160) | 2026-11-30 (removed the 28 ownerless sets) |
 | `20261130000100_set_title_check.sql` | #134 | Applied on 2026-11-30 in the Supabase SQL Editor |
 | `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
+| `20261206000100_class_post_email_recipients.sql` | Student email notifications | Pending. Apply before enabling email delivery |
 
 Add a row here whenever you apply a new migration.
-
-**Not applied yet:** `20261121000310_private_card_quotes.sql` (#116, PR #123) moves the
-cards' quotes to `private.card_source_quotes`. Apply it with the release to `main`, not
-before: until then the live site reads the quotes from the cards and would show none.
-Then add its row above.
 
 ## Google-only sign-in (#129)
 

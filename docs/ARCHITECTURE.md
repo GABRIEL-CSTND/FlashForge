@@ -899,9 +899,10 @@ live database's keys were checked on 2026-11-14: they match the migrations.
 
 - **Posting:** the class page has **Class files** (`components/ClassFiles.tsx`), where the
   teacher posts a PDF, Word, PowerPoint, TXT or image file of up to 4 MB, or removes one.
-  The browser writes the row itself (`class_files`, the file as base64 text): RLS lets the
-  class's teacher (with the teacher or admin role) insert and delete, and checks on the
-  table refuse other file types, odd names and sizes.
+  The browser sends the original file to `POST /api/teacher/classes/[id]/files`. The
+  server checks the teacher's role and class ownership, saves the bytes as base64,
+  and schedules email after the insert succeeds. Database checks enforce file names,
+  types and sizes. File removal still goes through the database's RLS policy.
 - **Downloading:** under each class on **My classes**, *Class files* opens to the list;
   members and the teacher can read the rows (RLS), and a download fetches that one row's
   bytes. Leaving the class, or being removed, ends access. Files go with their class.
@@ -956,6 +957,16 @@ live database's keys were checked on 2026-11-14: they match the migrations.
 
 ### Student notifications (#110)
 
+- **Email delivery:** New assignments, quizzes, learning materials, and files trigger
+  email after the teacher's post is saved. The service-role-only
+  `class_post_email_recipients()` function returns verified addresses for students who
+  were enrolled when the item was posted and are still enrolled. Messages are sent
+  individually via Resend batches and contain only the post category and a link to
+  My Classes. Title, file contents, and the class roster stay in FlashForge.
+- **Rollout:** Follow the [post-merge release checklist](RELEASE_CHECKLIST.md#student-email-notifications)
+  before enabling delivery. Email runs after the response and retries transient failures once with the same
+  idempotency key, and logs failures without addresses. It does not queue failed
+  batches for later delivery. The post is available in the app even if email fails.
 - **The bell** (`components/desk/NotificationBell.tsx`) is on the front of the card box,
   for signed-in students only. It lists what their classes' teachers posted, newest first
   (`buildStudentNotifications()` in `lib/student-notifications.ts`): assigned sets,

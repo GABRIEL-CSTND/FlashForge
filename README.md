@@ -62,6 +62,9 @@ Create `.env.local` in the project root. It's gitignored; never commit it.
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API → `anon` key | Browser (safe to expose; RLS and table grants protect the data) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → `service_role` key | **Server only.** It bypasses RLS, so never use it in client code |
 | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Server only (`lib/gemini.ts`) |
+| `RESEND_API_KEY` | Optional. API key for the team's Resend project | Server only. Set with both class notification variables to enable email |
+| `CLASS_NOTIFICATIONS_FROM` | Optional. Sender address on a verified Resend domain | Server only. From address for class post emails |
+| `CLASS_NOTIFICATIONS_SITE_URL` | Optional. Public HTTPS URL for FlashForge | Server only. Destination for the My Classes link |
 | `IP_HASH_SECRET` | Optional: any long random string | Server only. Key for hashing signed-out visitors' IPs for the daily limits (#63); defaults to the service-role key |
 | `SENTRY_DSN` | Optional. DSN for a FlashForge Sentry project | Server only. Enables server error reports (#136) |
 | `NEXT_PUBLIC_ERROR_REPORTING_ENABLED` | Optional. Set to `true` at build time alongside `SENTRY_DSN` | Enables browser error reports through FlashForge (#136) |
