@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { chooseOwnRole, getAuthedUser } from '@/lib/roles';
 import { isSelfSelectableRole } from '@/lib/role-types';
 import { reportHandledServerError } from '@/lib/report-server-error';
+import { scheduleAdminActivityEmail } from '@/lib/admin-activity-email';
 
 // One-time role choice at sign-up (#52): a default student picks "student" or
 // "teacher" exactly once. Admin is never accepted here, and after the choice
@@ -27,6 +28,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    scheduleAdminActivityEmail(user.id, 'Chose an account role');
     return NextResponse.json({ role });
   } catch (err) {
     console.error('[profile/role] failed:', err);

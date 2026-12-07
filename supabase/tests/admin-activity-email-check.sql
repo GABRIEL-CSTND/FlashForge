@@ -1,0 +1,89 @@
+-- Run against the test database. All fixture and queue changes roll back.
+begin;
+
+do $$
+declare
+  admin_one uuid := gen_random_uuid();
+  admin_two uuid := gen_random_uuid();
+  unverified_admin uuid := gen_random_uuid();
+  member uuid := gen_random_uuid();
+  room uuid;
+  first_delivery record;
+  retry_delivery record;
+begin
+  delete from private.admin_activity_email_queue;
+  update private.admin_activity_email_settings set enabled = false;
+  insert into auth.users (id, aud, role, email, email_confirmed_at)
+  select id, 'authenticated', 'authenticated', id || '@example.test',
+    case when id <> unverified_admin then now() end
+  from unnest(array[admin_one, admin_two, unverified_admin]) as id;
+  update public.profiles set role = 'admin' where id in (admin_one, admin_two, unverified_admin);
+  if exists (select from private.admin_activity_email_queue) then raise exception 'Disabled collection queued email'; end if;
+
+  update private.admin_activity_email_settings set enabled = true;
+  insert into auth.users (id, aud, role, email, email_confirmed_at)
+  values (member, 'authenticated', 'authenticated', member || '@example.test', now());
+  insert into auth.sessions (id, user_id, created_at, updated_at) values (gen_random_uuid(), member, now(), now());
+  insert into public.classes (teacher_id, name, join_code)
+  values (admin_one, 'Notification test', 'E4M7PQ') returning id into room;
+  insert into public.class_members (class_id, student_id) values (room, member);
+  update public.classes set name = name where id = room;
+  perform public.queue_admin_activity_email(member, 'Saved a study set');
+
+  if (select count(*) from private.admin_activity_email_queue where actor_id = member) <> 8
+    or (select count(*) from private.admin_activity_email_queue where action = 'New user registered' and actor_id = member) <> 2
+    or (select count(*) from private.admin_activity_email_queue where action = 'Signed in' and actor_id = member) <> 2
+    or (select count(*) from private.admin_activity_email_queue where action = 'Joined a class' and actor_id = member) <> 2
+    or (select count(*) from private.admin_activity_email_queue where action = 'Saved a study set' and actor_id = member) <> 2
+    or exists (select from private.admin_activity_email_queue where recipient_id not in (admin_one, admin_two))
+    or exists (select from private.admin_activity_email_queue where action = 'Updated a class') then
+    raise exception 'Wrong events or admin recipients';
+  end if;
+
+  update public.profiles set role = 'student' where id = admin_two;
+  create temporary table claimed_emails on commit drop as select * from public.claim_admin_activity_emails();
+  if (select count(*) from claimed_emails) <> 5
+    or exists (select from claimed_emails where email <> admin_one || '@example.test')
+    or exists (select from public.claim_admin_activity_emails()) then
+    raise exception 'Claims included a demoted admin or duplicated a lease';
+  end if;
+
+  select * into first_delivery from claimed_emails where action = 'New user registered';
+  perform public.finish_admin_activity_email(first_delivery.id, gen_random_uuid(), 'accepted', 60);
+  if not exists (select from private.admin_activity_email_queue where id = first_delivery.id and status = 'pending') then
+    raise exception 'An unrelated lease updated delivery';
+  end if;
+  perform public.finish_admin_activity_email(first_delivery.id, first_delivery.lease, 'pending', 120);
+  update private.admin_activity_email_queue set available_at = now() where id = first_delivery.id;
+  select * into retry_delivery from public.claim_admin_activity_emails();
+  if retry_delivery.id is distinct from first_delivery.id or retry_delivery.lease is not distinct from first_delivery.lease then
+    raise exception 'Retry should preserve the delivery ID and rotate the lease';
+  end if;
+  perform public.finish_admin_activity_email(retry_delivery.id, retry_delivery.lease, 'accepted', 60);
+  if not exists (select from private.admin_activity_email_queue where id = retry_delivery.id and status = 'accepted') then
+    raise exception 'Could not record acceptance';
+  end if;
+
+  update auth.users set email = 'changed-' || admin_one || '@example.test' where id = admin_one;
+  update private.admin_activity_email_queue set available_at = now() where status = 'pending';
+  if exists (select from public.claim_admin_activity_emails()) then raise exception 'Queued activity reached a changed address'; end if;
+
+  if not exists (select from public.admin_list_users(member::text) where user_id = member) then
+    raise exception 'Admin cannot look up an alert account ID';
+  end if;
+  delete from auth.users where id = member;
+  if exists (select from private.admin_activity_email_queue where actor_id = member)
+    or (select count(*) from private.admin_activity_email_queue where action = 'Deleted an account' and actor_id is null) <> 1 then
+    raise exception 'Account deletion retained identifiable events or missed the deletion alert';
+  end if;
+  if has_function_privilege('authenticated', 'public.queue_admin_activity_email(uuid,text)', 'execute')
+    or has_function_privilege('anon', 'public.claim_admin_activity_emails()', 'execute')
+    or has_function_privilege('authenticated', 'public.finish_admin_activity_email(uuid,uuid,text,integer)', 'execute')
+    or has_table_privilege('authenticated', 'private.admin_activity_email_queue', 'select')
+    or not has_function_privilege('service_role', 'public.claim_admin_activity_emails()', 'execute') then
+    raise exception 'Admin activity email permissions are incorrect';
+  end if;
+end;
+$$;
+
+rollback;

@@ -4,6 +4,7 @@ import { TEACHER_ROLES } from '@/lib/role-types';
 import { isUuid, removeStudent } from '@/lib/classes';
 import { getStudentResults } from '@/lib/class-results';
 import { errorResponse, notFound } from '@/lib/route-helpers';
+import { scheduleAdminActivityEmail } from '@/lib/admin-activity-email';
 
 type Context = { params: Promise<{ id: string; studentId: string }> };
 
@@ -36,6 +37,7 @@ export async function DELETE(req: NextRequest, { params }: Context) {
     const result = await removeStudent(user.id, id, studentId);
     if (result === 'class-not-found') return notFound('Class');
     if (result === 'student-not-found') return notFound('Student');
+    scheduleAdminActivityEmail(user.id, 'Removed a student from a class');
     return NextResponse.json({ removed: true });
   } catch (err) {
     return errorResponse(err, 'teacher/classes/[id]/students/[studentId] DELETE');

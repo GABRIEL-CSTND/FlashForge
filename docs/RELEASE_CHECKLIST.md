@@ -103,3 +103,64 @@ Start this rollout after the feature PR has been reviewed and merged into `dev`.
    pending, then set the three variables in Vercel **Production** and deploy the
    reviewed code. Set `CLASS_NOTIFICATIONS_SITE_URL` to the live FlashForge URL.
    Record the production migration date in the Supabase migration log.
+
+## Admin activity emails (#182)
+
+Roll out after the PR is reviewed and merged. Test with a separate Supabase
+environment and its own Vercel deployment and secret before enabling production.
+
+1. Apply `supabase/migrations/20261207000100_admin_activity_email.sql`. Run
+   `supabase/tests/admin-activity-email-check.sql` in the test database. Activity
+   collection starts disabled, and the migration does not send email.
+2. Configure Vercel with the shared Resend key, verified sender, and HTTPS site
+   URL from the student email setup. Set `ADMIN_NOTIFICATIONS_SECRET` to a
+   random secret of at least 32 bytes (for example, `openssl rand -hex 32`).
+   Deploy the reviewed code. The site URL must reach the deployed route directly
+   without sign-in, Vercel Deployment Protection, or a redirect.
+3. Enable `pg_net`, `pg_cron`, Vault and `pgcrypto` in Supabase. In Vault, store
+   that environment's secret as `flashforge_admin_notifications_secret` and the
+   exact HTTPS job URL ending in `/api/internal/admin-activity-email` as
+   `flashforge_admin_notifications_url`. The SQL below assumes Supabase's
+   default `extensions` schema for `pgcrypto`. Run it as the database owner.
+
+   ```sql
+   select cron.schedule('flashforge-admin-activity-email', '* * * * *', $job$
+     with config as (
+       select floor(extract(epoch from now()))::bigint::text as ts,
+         (select decrypted_secret from vault.decrypted_secrets
+          where name = 'flashforge_admin_notifications_secret') as secret,
+         (select decrypted_secret from vault.decrypted_secrets
+          where name = 'flashforge_admin_notifications_url') as url
+     )
+     select net.http_post(
+       url := config.url,
+       headers := jsonb_build_object(
+         'Content-Type', 'application/json',
+         'X-FlashForge-Timestamp', config.ts,
+         'X-FlashForge-Signature', encode(extensions.hmac(
+           'admin-activity-email:' || config.ts, config.secret, 'sha256'
+         ), 'hex')
+       ),
+       timeout_milliseconds := 55000
+     )
+     from config where config.secret is not null and config.url like 'https://%';
+   $job$);
+
+   update private.admin_activity_email_settings set enabled = true where singleton;
+   ```
+
+4. Register a test Google account and complete a study attempt in the test
+   environment. Verify the registration and activity emails in a verified test
+   admin's inbox. Search by the account ID under **Admin → Users**. Confirm the
+   test user and an unverified admin receive no admin alerts.
+5. Repeat the setup for the production release after the test passes. For
+   delivery troubleshooting, check the Vercel function logs, Resend dashboard,
+   and status counts in `private.admin_activity_email_queue`. The sender retries
+   for up to 23 hours after the first claim. Queue records expire after seven days
+   while the worker is running. To pause collection and new sends, set `enabled`
+   to `false`. To remove the schedule, run
+   `select cron.unschedule('flashforge-admin-activity-email');` as the owner.
+
+Activity covers registrations, new sign-in sessions, profile changes, saved study
+actions, class activity and admin audit actions. Page views, local study interactions,
+live game messages and signed-out use are outside the recorded activity scope.

@@ -5,6 +5,7 @@ import { isStudyType } from '@/lib/study-types';
 import { markSaved } from '@/lib/history';
 import { errorResponse, readJsonBody } from '@/lib/route-helpers';
 import { validateSetTitle } from '@/lib/set-title';
+import { scheduleAdminActivityEmail } from '@/lib/admin-activity-email';
 
 // This field also stores the URL for a guide made from a web page.
 const MAX_SOURCE_FILENAME_CHARS = 2048;
@@ -106,6 +107,7 @@ export async function POST(req: NextRequest) {
 
     // History shows the guide as saved, with a link to this set.
     await markSaved(userId, historyId, newSet.id);
+    scheduleAdminActivityEmail(userId, 'Saved a study set');
 
     return NextResponse.json({ id: newSet.id });
   } catch (err) {

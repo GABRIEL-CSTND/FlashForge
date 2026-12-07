@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { after } from 'next/server';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { ClassContentCategory } from '@/lib/classes-shared';
+import { notificationEmailConfig } from '@/lib/notification-email-config';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
 export type ClassEmailPost = { classId: string; postId: string; category: ClassContentCategory | 'file' };
@@ -10,18 +11,6 @@ type EmailConfig = { apiKey: string; from: string; classesUrl: string };
 const LABELS = {
   assignment: 'assignment', quiz: 'quiz', material: 'learning material', file: 'class file',
 } as const;
-
-function emailConfig(): EmailConfig | null {
-  const { RESEND_API_KEY: apiKey, CLASS_NOTIFICATIONS_FROM: from, CLASS_NOTIFICATIONS_SITE_URL: site } = process.env;
-  if (!apiKey || !from || !site) return null;
-  try {
-    const url = new URL(site);
-    if (url.protocol !== 'https:' || url.username || url.password) return null;
-    return { apiKey, from, classesUrl: new URL('/classes', url).href };
-  } catch {
-    return null;
-  }
-}
 
 async function sendBatch(config: EmailConfig, post: ClassEmailPost, emails: string[]): Promise<boolean> {
   const label = LABELS[post.category];
@@ -92,10 +81,12 @@ export async function deliverClassPostEmails(
 
 export function scheduleClassPostEmails(teacherId: string, posts: ClassEmailPost[]) {
   if (posts.length === 0) return;
-  const config = emailConfig();
+  const config = notificationEmailConfig();
   if (!config) return;
   try {
-    after(() => deliverClassPostEmails(teacherId, posts, config));
+    after(() => deliverClassPostEmails(teacherId, posts, {
+      apiKey: config.apiKey, from: config.from, classesUrl: new URL('/classes', config.siteUrl).href,
+    }));
   } catch {
     console.error('[class-post-email] Could not schedule delivery for a saved class post.');
   }

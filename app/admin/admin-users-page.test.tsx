@@ -68,7 +68,7 @@ describe('admin users page', () => {
   it('searches by email or name', async () => {
     render(<AdminUsersPage />);
     await screen.findByRole('list', { name: 'Users' });
-    fireEvent.change(screen.getByLabelText('Search by email or name'), { target: { value: ' nobody ' } });
+    fireEvent.change(screen.getByLabelText('Search by email, name, or account ID'), { target: { value: ' nobody ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
     expect(await screen.findByText('No users match that search.')).toBeTruthy();
     expect(state.calls.map((c) => c.path)).toEqual(['/api/admin/users?q=', '/api/admin/users?q=nobody']);
