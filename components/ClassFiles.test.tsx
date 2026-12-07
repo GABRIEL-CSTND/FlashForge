@@ -6,6 +6,7 @@ import { createFakeSupabase, fakeUuid } from '@/test-utils/fake-supabase';
 const fake = vi.hoisted(() => ({ current: null as null | ReturnType<typeof import('@/test-utils/fake-supabase').createFakeSupabase> }));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
+    auth: { getSession: async () => ({ data: { session: { access_token: 'teacher-token' } } }) },
     from: (table: string) => {
       const query = fake.current!.client.from(table);
       return Object.assign(query, { abortSignal: () => query });
@@ -20,6 +21,19 @@ const FILE = { id: fakeUuid(), class_id: CLASS, name: 'Lesson notes.txt', conten
 
 beforeEach(() => {
   fake.current = createFakeSupabase({ tables: { class_files: { unique: [['id']], defaults: { id: fakeUuid, size_bytes: () => 5 } } } });
+  vi.stubGlobal('fetch', vi.fn(async (path: string, request: RequestInit) => {
+    expect(path).toBe(`/api/teacher/classes/${CLASS}/files`);
+    expect(request.headers).toEqual({ Authorization: 'Bearer teacher-token' });
+    if (!(request.body instanceof FormData)) throw new Error('Expected multipart upload');
+    const file = request.body.get('file') as File;
+    expect(file.name).toBe(FILE.name);
+    expect(file.size).toBe(5);
+    const { data, error } = await fake.current!.client.from('class_files')
+      .insert({ class_id: CLASS, name: file.name, content_base64: FILE.content_base64 }).select('id, name, size_bytes').single();
+    return error
+      ? Response.json({ error: "Your classes' files are full (50 MB in all). Remove a file to post another." }, { status: 413 })
+      : Response.json({ file: data }, { status: 201 });
+  }));
 });
 
 afterEach(() => {

@@ -84,3 +84,22 @@ on each person's role before making changes. Use that page to change an approved
 account to **Teacher** or **Student**. FlashForge records role changes in its
 audit log and prevents removing the last admin. Record the review outcome without
 including account names or email addresses in the repository.
+
+## Student email notifications
+
+Start this rollout after the feature PR has been reviewed and merged into `dev`.
+
+1. Apply `supabase/migrations/20261206000100_class_post_email_recipients.sql` to the
+   database used by the test deployment. Run `supabase/tests/class-post-email-check.sql`
+   there to check recipient eligibility and access restrictions.
+2. Verify the sending domain in the team's Resend project. In Vercel **Preview**,
+   set `RESEND_API_KEY`, `CLASS_NOTIFICATIONS_FROM`, and `CLASS_NOTIFICATIONS_SITE_URL`.
+   Set `CLASS_NOTIFICATIONS_SITE_URL` to the HTTPS address students should visit
+   from Preview emails. Store the API key in Vercel.
+3. Deploy Preview and post a new assignment and a class file in a test class.
+   Confirm that a verified enrolled student receives each email and can follow
+   the link to My Classes.
+4. For the release to `main`, apply the migration to production if it is still
+   pending, then set the three variables in Vercel **Production** and deploy the
+   reviewed code. Set `CLASS_NOTIFICATIONS_SITE_URL` to the live FlashForge URL.
+   Record the production migration date in the Supabase migration log.

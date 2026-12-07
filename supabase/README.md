@@ -51,6 +51,7 @@ soon as it's applied.
 | `20261128000200_remove_ownerless_sets.sql` | #131 (PR #160) | 2026-11-30 (removed the 28 ownerless sets) |
 | `20261130000100_set_title_check.sql` | #134 | Applied on 2026-11-30 in the Supabase SQL Editor |
 | `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
+| `20261206000100_class_post_email_recipients.sql` | Student email notifications | Pending. Apply before enabling email delivery |
 
 Add a row here whenever you apply a new migration.
 
