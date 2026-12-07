@@ -53,6 +53,7 @@ soon as it's applied.
 | `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
 | `20261206000100_class_post_email_recipients.sql` | Student email notifications | Pending. Apply before enabling email delivery |
 | `20261207000100_admin_activity_email.sql` | #182 | Pending. [Apply and enable email after deploying](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
+| `20261208000100_teacher_activity_notifications.sql` | #183 | Pending. [Roll out teacher alerts after the admin notifications migration](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
 
 Add a row here whenever you apply a new migration.
 

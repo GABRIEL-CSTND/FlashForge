@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
-import { deliverAdminActivityEmails } from '@/lib/admin-activity-email';
+import { deliverActivityEmails } from '@/lib/admin-activity-email';
 import { notificationEmailConfig } from '@/lib/notification-email-config';
 
 export const runtime = 'nodejs';
@@ -23,11 +23,11 @@ export async function POST(req: Request) {
   if (!config) return Response.json({ error: 'Email delivery is not configured' }, { status: 503 });
 
   try {
-    const result = await deliverAdminActivityEmails(config);
-    if (result.failed > 0 || result.retry) console.error('[admin-activity-email] Resend did not accept all messages.');
+    const result = await deliverActivityEmails(config);
+    if (result.failed > 0 || result.retry) console.error('[activity-email] Resend did not accept all messages.');
     return Response.json(result, { status: result.retry ? 503 : 200 });
   } catch {
-    console.error('[admin-activity-email] Could not process the queue.');
+    console.error('[activity-email] Could not process the queue.');
     return Response.json({ error: 'Could not process the queue' }, { status: 500 });
   }
 }

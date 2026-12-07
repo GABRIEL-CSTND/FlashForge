@@ -95,3 +95,28 @@ it('queues activity after the response without email configuration and contains 
   });
   expect(log).toHaveBeenCalled();
 });
+
+it('sends teacher emails with a class link and without student identifiers', async () => {
+  configure();
+  mocks.rpc.mockResolvedValueOnce({ data: [{ ...delivery, class_id: 'class-1', action: 'Student completed a quiz' }] })
+    .mockResolvedValueOnce({ error: null });
+  const send = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 200 }));
+  vi.stubGlobal('fetch', send);
+
+  expect((await POST(signedRequest())).status).toBe(200);
+  expect(mocks.rpc).toHaveBeenNthCalledWith(1, 'claim_activity_emails', { p_include_teacher: true });
+  const options = send.mock.calls[0][1];
+  expect(new Headers(options?.headers).get('idempotency-key')).toBe('teacher-activity/delivery-1');
+  expect(JSON.parse(String(options?.body))).toMatchObject({
+    to: ['admin@example.test'],
+    subject: 'FlashForge teacher alert: Student completed a quiz',
+    text: 'Student completed a quiz\nTime: 2026-12-08T08:00:00.000Z\nOpen your class: https://flashforge.example.test/teacher/classes/class-1',
+  });
+});
+
+it('keeps claiming admin emails before the teacher RPC is deployed', async () => {
+  configure();
+  mocks.rpc.mockResolvedValueOnce({ error: { code: 'PGRST202' } }).mockResolvedValueOnce({ data: [] });
+  expect((await POST(signedRequest())).status).toBe(200);
+  expect(mocks.rpc).toHaveBeenNthCalledWith(2, 'claim_admin_activity_emails');
+});

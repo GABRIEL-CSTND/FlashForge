@@ -8,15 +8,18 @@ import { BellIcon } from './NotificationBell';
 
 type Notification = {
   id: string;
-  actor_id: string | null;
+  actor_id?: string | null;
+  class_id?: string;
+  class_name?: string;
+  student_name?: string | null;
   action: string;
   occurred_at: string;
   read_at: string | null;
 };
 
-const inboxPath = '/api/admin/notifications';
-
-export default function AdminNotificationBell() {
+export default function ActivityNotificationBell({ role }: { role: 'admin' | 'teacher' }) {
+  const inboxPath = `/api/${role}/notifications`;
+  const heading = role === 'admin' ? 'Admin notifications' : 'Teacher notifications';
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<Notification[] | null>(null);
   const [loadError, setLoadError] = useState(false);
@@ -47,13 +50,13 @@ export default function AdminNotificationBell() {
       const previous = seenIds.current;
       seenIds.current = new Set(next.map((item) => item.id));
       const arrived = previous ? next.filter((item) => !item.read_at && !previous.has(item.id)).length : 0;
-      if (arrived > 0) setAnnouncement(`${arrived} new admin notification${arrived === 1 ? '' : 's'}`);
+      if (arrived > 0) setAnnouncement(`${arrived} new ${role} notification${arrived === 1 ? '' : 's'}`);
       setNotifications(next);
       setLoadError(false);
     } catch {
       if (version === request.version) setLoadError(true);
     }
-  }, []);
+  }, [inboxPath, role]);
 
   useEffect(() => {
     const request = requests.current;
@@ -122,8 +125,8 @@ export default function AdminNotificationBell() {
       <button
         ref={button}
         type="button"
-        title="Admin notifications"
-        aria-label={unread.length ? `Admin notifications (${unread.length} unread)` : 'Admin notifications'}
+        title={heading}
+        aria-label={unread.length ? `${heading} (${unread.length} unread)` : heading}
         aria-expanded={open}
         aria-controls={open ? panelId : undefined}
         onClick={() => {
@@ -143,7 +146,7 @@ export default function AdminNotificationBell() {
       {open && (
         <div ref={panel} id={panelId} role="region" aria-labelledby={headingId} className="paper paper-shadow absolute inset-x-0 top-[calc(100%+6px)] z-50 rounded-lg border border-ink/15 p-3.5 text-ink sm:inset-x-auto sm:right-0 sm:w-96">
           <div className="flex items-center justify-between gap-2 border-b border-ink/15 pb-2">
-            <h2 id={headingId} className="font-serif text-base font-semibold">Admin notifications</h2>
+            <h2 id={headingId} className="font-serif text-base font-semibold">{heading}</h2>
             {unread.length > 0 && (
               <button type="button" disabled={saving} onClick={() => void markRead(unread.map((item) => item.id))} className="min-h-9 rounded-md px-2 text-xs font-semibold text-brass-ink hover:underline disabled:opacity-50">
                 Mark all as read
@@ -166,6 +169,14 @@ export default function AdminNotificationBell() {
                     <p className="break-words font-serif text-sm font-semibold">{item.action}</p>
                     <time dateTime={item.occurred_at} className="block text-xs text-muted">{formatNotificationTime(item.occurred_at)}</time>
                     {item.actor_id && <p className="break-all text-xs text-muted">Account ID {item.actor_id}</p>}
+                    {item.class_id && (
+                      <p className="break-words text-xs text-muted">
+                        {item.student_name && <>{item.student_name} · </>}
+                        <Link href={`/teacher/classes/${item.class_id}`} onClick={() => setOpen(false)} className="font-semibold text-brass-ink hover:underline">
+                          {item.class_name || 'Open class'}
+                        </Link>
+                      </p>
+                    )}
                   </div>
                   {!item.read_at && (
                     <button type="button" disabled={saving} onClick={() => void markRead([item.id])} aria-label={`Mark as read: ${item.action}`} className="shrink-0 rounded px-1 py-2 text-xs font-semibold text-brass-ink hover:underline disabled:opacity-50">
@@ -176,7 +187,9 @@ export default function AdminNotificationBell() {
               ))}
             </ul>
           )}
-          <Link href="/admin/users" onClick={() => setOpen(false)} className="mt-3 inline-flex text-xs font-semibold text-brass-ink hover:underline">Manage users</Link>
+          <Link href={role === 'admin' ? '/admin/users' : '/teacher'} onClick={() => setOpen(false)} className="mt-3 inline-flex text-xs font-semibold text-brass-ink hover:underline">
+            {role === 'admin' ? 'Manage users' : 'My classes'}
+          </Link>
         </div>
       )}
     </div>

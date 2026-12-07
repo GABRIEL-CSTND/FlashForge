@@ -30,27 +30,31 @@ type Delivery = {
   action: string;
   occurred_at: string;
   email: string;
+  class_id?: string | null;
 };
 type EmailConfig = NonNullable<ReturnType<typeof notificationEmailConfig>>;
 
 async function sendDelivery(delivery: Delivery, config: EmailConfig) {
   try {
+    const classId = delivery.class_id;
+    const audience = classId ? 'teacher' : 'admin';
+    const link = new URL(classId ? `/teacher/classes/${classId}` : '/admin/users', config.siteUrl);
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${config.apiKey}`,
         'Content-Type': 'application/json',
-        'Idempotency-Key': `admin-activity/${delivery.id}`,
+        'Idempotency-Key': `${audience}-activity/${delivery.id}`,
       },
       body: JSON.stringify({
         from: config.from,
         to: [delivery.email],
-        subject: `FlashForge admin alert: ${delivery.action}`,
+        subject: `FlashForge ${audience} alert: ${delivery.action}`,
         text: [
           delivery.action,
           `Time: ${new Date(delivery.occurred_at).toISOString()}`,
-          ...(delivery.actor_id ? [`Account ID: ${delivery.actor_id}`] : []),
-          `Admin → Users: ${new URL('/admin/users', config.siteUrl).href}`,
+          ...(!classId && delivery.actor_id ? [`Account ID: ${delivery.actor_id}`] : []),
+          `${classId ? 'Open your class' : 'Admin → Users'}: ${link.href}`,
         ].join('\n'),
       }),
       signal: AbortSignal.timeout(4000),
@@ -68,9 +72,11 @@ async function sendDelivery(delivery: Delivery, config: EmailConfig) {
   }
 }
 
-export async function deliverAdminActivityEmails(config: EmailConfig, client: SupabaseClient = supabaseAdmin) {
-  const { data, error } = await client.rpc('claim_admin_activity_emails');
-  if (error || !data) throw new Error('Could not claim admin activity emails.');
+export async function deliverActivityEmails(config: EmailConfig, client: SupabaseClient = supabaseAdmin) {
+  let { data, error } = await client.rpc('claim_activity_emails', { p_include_teacher: true });
+  // The existing admin sender remains usable while the teacher migration is pending.
+  if (error?.code === 'PGRST202') ({ data, error } = await client.rpc('claim_admin_activity_emails'));
+  if (error || !data) throw new Error('Could not claim activity emails.');
 
   const deadline = Date.now() + 30_000;
   let nextSendAt = 0;
@@ -86,7 +92,7 @@ export async function deliverAdminActivityEmails(config: EmailConfig, client: Su
       p_id: delivery.id, p_lease: delivery.lease, p_status: result.status,
       p_retry_seconds: result.status === 'pending' ? Math.max(120, result.retrySeconds) : 60,
     });
-    if (finishError) throw new Error('Could not update an admin activity email.');
+    if (finishError) throw new Error('Could not update an activity email.');
     if (result.status === 'accepted') accepted++;
     if (result.status === 'failed') failed++;
     // Remaining claims become available when their lease expires.

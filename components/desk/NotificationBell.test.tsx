@@ -15,6 +15,7 @@ const state = vi.hoisted(() => ({
   pathname: '/classes',
   classes: [] as StudentClassPostSource[],
   adminInbox: [] as { id: string; actor_id: string; action: string; occurred_at: string; read_at: string | null }[],
+  teacherInbox: [] as { id: string; action: string; occurred_at: string; read_at: string | null; class_id: string; class_name: string; student_name: string }[],
   channelListeners: [] as { event: string; filter: Record<string, unknown>; callback: ChannelCallback }[],
   removeChannelCalls: 0,
 }));
@@ -40,6 +41,14 @@ vi.mock('@/lib/api-client', () => ({
           : item);
       }
       return { ok: true, status: 200, data: { notifications: state.adminInbox } };
+    }
+    if (path === '/api/teacher/notifications') {
+      if (init?.method === 'POST') {
+        state.teacherInbox = state.teacherInbox.map((item) => init.body.ids.includes(item.id)
+          ? { ...item, read_at: new Date().toISOString() }
+          : item);
+      }
+      return { ok: true, status: 200, data: { notifications: state.teacherInbox } };
     }
     return { ok: false, status: 404, data: { error: 'Not found' } };
   }),
@@ -116,6 +125,7 @@ beforeEach(() => {
   state.pathname = '/classes';
   state.classes = structuredClone(SAMPLE_CLASSES);
   state.adminInbox = [];
+  state.teacherInbox = [];
   state.channelListeners = [];
   state.removeChannelCalls = 0;
   localStorage.clear();
@@ -355,6 +365,23 @@ it('shows admins an inbox with server-persisted read status and clears it on acc
   nextView.rerender(<CardBox />);
   expect(screen.queryByText('New user registered')).toBeNull();
   expect(screen.getByRole('button', { name: 'Admin notifications' }).getAttribute('aria-expanded')).toBe('false');
+});
+
+it('shows a teacher the student activity for their class with an unread badge and class link', async () => {
+  state.profile = { role: 'teacher', roleChosenAt: '2026-10-20', displayName: 'Teacher' };
+  state.teacherInbox = [{
+    id: 'quiz', action: 'Student completed a quiz', occurred_at: new Date().toISOString(), read_at: null,
+    class_id: 'biology-1', class_name: 'Biology', student_name: 'Sam Student',
+  }];
+  render(<CardBox />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Teacher notifications (1 unread)' }));
+  const panel = screen.getByRole('region', { name: 'Teacher notifications' });
+  expect(within(panel).getByText('Student completed a quiz')).toBeTruthy();
+  expect(within(panel).getByText(/Sam Student/)).toBeTruthy();
+  expect(within(panel).getByRole('link', { name: 'Biology' }).getAttribute('href')).toBe('/teacher/classes/biology-1');
+  fireEvent.click(within(panel).getByRole('button', { name: 'Mark all as read' }));
+  await screen.findByRole('button', { name: 'Teacher notifications' });
+  expect(state.teacherInbox[0].read_at).toBeTruthy();
 });
 
 describe('student-notifications helpers (#110)', () => {

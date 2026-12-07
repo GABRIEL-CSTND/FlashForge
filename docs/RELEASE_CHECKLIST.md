@@ -167,3 +167,23 @@ environment and its own Vercel deployment and secret before enabling production.
 Activity covers registrations, new sign-in sessions, profile changes, saved study
 actions, class activity and admin audit actions. Page views, local study interactions,
 live game messages and signed-out use are outside the recorded activity scope.
+
+## Teacher activity notifications (#183)
+
+1. After the notification PRs are reviewed and merged, apply the admin activity
+   migration first, then `supabase/migrations/20261208000100_teacher_activity_notifications.sql`.
+   Run `supabase/tests/teacher-activity-notifications-check.sql` in the test database.
+2. Deploy the reviewed app and the shared email worker from the admin notification
+   rollout. To enable teacher email in the test environment, run:
+
+   ```sql
+   update private.admin_activity_email_settings set teacher_email_enabled = true where singleton;
+   ```
+
+3. As a test student, join a class and complete an assignment or quiz. Verify
+   that the class teacher sees both in the bell and their verified email inbox.
+   Verify another teacher sees neither event, and private practice creates no
+   teacher alert. Confirm the class links open and the read state persists.
+4. Repeat the setup for production after the test passes. To pause teacher email,
+   set `teacher_email_enabled` to `false`. The in-app bell starts collecting
+   when the migration is applied.

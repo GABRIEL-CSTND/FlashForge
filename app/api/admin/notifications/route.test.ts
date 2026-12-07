@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { GET, POST } from './route';
+import { GET as getTeacherInbox, POST as markTeacherInbox } from '@/app/api/teacher/notifications/route';
 import { AuthError, requireRole } from '@/lib/roles';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
@@ -40,5 +41,17 @@ it('uses the authenticated account for the inbox and read updates', async () => 
   expect(rpc).toHaveBeenCalledTimes(2);
   expect(rpc).toHaveBeenLastCalledWith('mark_admin_activity_read', {
     p_recipient_id: 'current-admin', p_ids: [notificationId],
+  });
+});
+
+it('routes teacher inbox requests through the teacher role and scoped database methods', async () => {
+  const request = new Request('http://localhost/api/teacher/notifications');
+  requireAdmin.mockResolvedValue({ id: 'current-teacher', email: null, role: 'teacher' });
+  expect((await getTeacherInbox(request)).status).toBe(200);
+  expect(requireAdmin).toHaveBeenCalledWith(request, ['teacher']);
+  expect(rpc).toHaveBeenLastCalledWith('list_teacher_activity_inbox', { p_recipient_id: 'current-teacher' });
+  expect((await markTeacherInbox(readRequest([notificationId]))).status).toBe(200);
+  expect(rpc).toHaveBeenLastCalledWith('mark_teacher_activity_read', {
+    p_recipient_id: 'current-teacher', p_ids: [notificationId],
   });
 });
