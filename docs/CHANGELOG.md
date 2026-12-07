@@ -58,6 +58,10 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **See the cards in the Got it and Missed it piles (#149):** the top card on each
+  non-empty flashcard pile shows its term in the laptop layout. **View** on the pile label
+  or **View cards** below the phone tray opens a dialog listing the sorted cards with their
+  clues and terms. Forward-only assessments hide the pile terms and View buttons (#102).
 - **Student email notifications.** FlashForge can email enrolled students about
   new assignments, quizzes, learning materials, and class files. Delivery requires
   a verified sender domain and configured Resend credentials.

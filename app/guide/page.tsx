@@ -211,7 +211,7 @@ export default function GuidePage() {
           <div className="paper rounded-lg p-3.5 space-y-1 border border-ink/10">
             <h3 className="font-medium text-sm text-ink">🔄 Flip Cards</h3>
             <p className="text-xs text-muted leading-relaxed">
-              Click the card or press Space/Enter to flip between the clue and the answer. Sort cards onto the <strong>Got it</strong> (→ arrow) or <strong>Missed it</strong> (← arrow) piles.
+              Click the card or press Space/Enter to flip between the clue and the answer. Sort cards onto the <strong>Got it</strong> (→ arrow) or <strong>Missed it</strong> (← arrow) piles. The top card on each pile shows its term, and clicking <strong>View</strong> on a pile&apos;s label opens a list of every card in that pile with its clue and answer (unless your teacher turned off going back for an assessment).
             </p>
           </div>
 

@@ -216,7 +216,11 @@ score and report the same way (`components/study/logic.ts`, moved out of
   (`.desk-sheet:has(.on-desk)` in `globals.css`).
 - **Studying.** Click the card (or press Enter or Space) to turn it over, then click a
   pile, or press → for Got it and ← for Missed it while the card or a pile has focus. A
-  card can be sorted without turning it over. When the deck is done, a paper note in the
+  card can be sorted without turning it over. In the laptop layout, each non-empty pile's
+  top card shows its term. **View** on the pile label or **View cards** below the phone tray
+  opens `components/study/PileModal.tsx` (`<dialog>`) with every card in that pile (clue and
+  term). Forward-only assessments hide the pile terms and View buttons (#102). When the
+  deck is done, a paper note in the
   middle shows the score. The Missed it pile then deals its cards again (practice, not
   saved), and *Review Again* or *Try Again* starts the whole deck over.
 - **The pencil** (`components/desk/Pencil.tsx`) opens the card editor. The set page
