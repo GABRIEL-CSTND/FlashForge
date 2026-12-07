@@ -72,3 +72,15 @@ Complete these steps in the same release window as [#87](https://github.com/GABR
 After the migration commits, use a build that reads quotes through
 `study_set_source()` for an app rollback. An older build reads the emptied card
 columns and needs a coordinated database restore to show quotes again.
+
+## Admin access review (#138)
+
+The December 6, 2026 production review verified that four of 14 FlashForge
+accounts had admin access. The review decision was to retain all four admins.
+No account roles changed.
+
+For future reviews, confirm who needs admin access in **Admin → Users** and agree
+on each person's role before making changes. Use that page to change an approved
+account to **Teacher** or **Student**. FlashForge records role changes in its
+audit log and prevents removing the last admin. Record the review outcome without
+including account names or email addresses in the repository.
