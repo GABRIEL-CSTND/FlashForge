@@ -27,6 +27,9 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **NotesSheet focus ring and drag-leave highlight (#209).** Added a `:focus-visible`
+  inset brass ring on `.notes-sheet` for keyboard users and guarded `onDragLeave` so
+  dragging a file over child elements no longer flickers the drop highlight off.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader
