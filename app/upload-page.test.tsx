@@ -498,6 +498,25 @@ describe('progress while generating', () => {
     expect(screen.getByRole('button', { name: 'Save this study guide' })).toBeTruthy();
   });
 
+  it.each(['Stay on page', 'Leave without confirmation', 'Retry cancellation'])('recovers the dialog after a failed cancellation with %s', async (action) => {
+    const server = serverYouControl();
+    render(<UploadPage />);
+    chooseFile();
+    make();
+    server.send(cardsSoFar(1));
+    await screen.findByText(CARD_LIST[0].question);
+    fireEvent.click(screen.getByRole('button', { name: '← Exit' }));
+    const commands = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ status: 'cancelled', dispatch: 'committed' }));
+    vi.stubGlobal('fetch', commands);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel generation and leave' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('may still finish');
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(commands).toHaveBeenCalledTimes(action === 'Retry cancellation' ? 2 : 1);
+    server.end();
+  });
+
   it('stops a deck still being written when the student leaves it (#94)', async () => {
     const server = serverYouControl();
     vi.stubGlobal('confirm', vi.fn(() => true));

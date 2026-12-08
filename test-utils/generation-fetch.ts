@@ -4,6 +4,6 @@ export function withGenerationRun(upload: (url: string, init: RequestInit) => Pr
   return (url: string, init: RequestInit) => {
     if (url !== '/api/generate/run') return upload(url, init);
     const { action } = JSON.parse(String(init.body));
-    return Promise.resolve(Response.json({ status: action === 'cancel' ? 'cancelled' : 'ready' }));
+    return Promise.resolve(Response.json(action === 'cancel' ? { status: 'cancelled', dispatch: 'committed' } : { status: 'ready' }));
   };
 }

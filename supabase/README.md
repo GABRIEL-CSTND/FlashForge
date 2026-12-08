@@ -55,6 +55,7 @@ soon as it's applied.
 | `20261207000100_admin_activity_email.sql` | #182 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, before the app was deployed. Admin email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
 | `20261208000100_teacher_activity_notifications.sql` | #183 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, after the admin migration. Teacher email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
 | `20261208000200_generation_run_cancellation.sql` | #188 | Pending. Apply before deploying the Generator cancellation UI and API |
+| `20261208000300_provider_dispatch_budget.sql` | #188 | Pending. Drain all old generators before applying. See the rollout procedure below. |
 
 Add a row here whenever you apply a new migration.
 
@@ -113,3 +114,12 @@ npx supabase db query --linked --project-ref <ref> -f supabase/migrations/<file>
    its expected value.
 6. When writing a check, run `set_config('request.jwt.claims', '{}', true)` before
    acting as `anon`. Otherwise `auth.uid()` is still the last simulated user.
+
+## Generator dispatch rollout (#188)
+
+1. Pause generation on every deployment that uses the Gemini project and allow old workers to finish. All deployments using this project must share one accounting database. Inventory other key holders before enabling traffic. Applications outside FlashForge can consume the same project quota.
+2. Back up the database. Apply `20261208000200` followed by `20261208000300`. Earlier usage logs remain intact. Recent legacy activity places a conservative hold on the migration day. If previous usage is uncertain, keep traffic paused until the next Pacific midnight.
+3. Deploy the corrected worker, run endpoint and client together. Verify privileges and exercise cancellation and quota refusal with an isolated fake provider. Confirm hosted disconnect delivery on the Node generation route. Resume traffic only after verifying the deployment and accounting configuration.
+4. On rollback, pause generation first. Keep the ledger, usage logs and both migrations. An older worker can bypass the dispatch gate. Keep generation paused until a compatible worker is restored.
+
+The run row lock orders cancellation, dispatch commitment and publication. A cancelled run with zero commitments prevents every future attempt. A worker that already holds a grant can still send one HTTP request, and its reservation survives failure, timeout or cancellation. Each retry and fallback needs a new grant. FlashForge enforces at most 20 per Pacific calendar day across models, or a lower configured shared limit. It discards expiring grants in the final minute before reset. See [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits) and [Vercel request cancellation](https://vercel.com/docs/functions/functions-api-reference#cancel-requests).

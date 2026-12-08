@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANSWER_LIMITS, createItemScanner, generateStudyItems, minValidItems, mixedRequest, requestedCount } from '@/lib/gemini';
+import { ANSWER_LIMITS, createItemScanner, generateStudyItems as generate, minValidItems, mixedRequest, requestedCount } from '@/lib/gemini';
 import { lineUnits, pageUnits } from '@/lib/source-quotes';
 
 // Gemini is never called for real here: fetch is replaced by canned responses.
+
+// This suite replaces the provider transport. Exercise real reservation behavior
+// separately against the disposable PostgreSQL database.
+function generateStudyItems(text: string, type: Parameters<typeof generate>[1], options: Partial<Parameters<typeof generate>[2]> = {}) {
+  return generate(text, type, { beforeRequest: async () => {}, ...options });
+}
 
 interface SentRequest {
   model: string;

@@ -272,7 +272,7 @@ export default function UploadPage() {
       // generated it. Generating still works signed out.
       const { data: sessionData } = await supabase.auth.getSession();
       if (!isCurrent()) return;
-      const res = await run.send(formData, sessionData.session?.access_token);
+      const res = await run.send(formData, sessionData.session?.access_token, sessionData.session?.user?.id);
       if (!isCurrent()) return;
       // The answer arrives step by step, so this keeps going until the guide is ready.
       // The first cards come along the way, so they can be studied while it does.

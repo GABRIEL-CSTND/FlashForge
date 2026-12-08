@@ -35,7 +35,7 @@ import {
   type StepEvent,
 } from '@/lib/generation-progress';
 import { addToHistory, historySourceFile } from '@/lib/history';
-import { advanceRun, RUN_HEADER } from '@/lib/generation-runs';
+import { advanceRun, reserveDispatch, ProviderBudgetReached, RUN_HEADER } from '@/lib/generation-runs';
 import { isUuid } from '@/lib/ids';
 import { reportHandledServerError } from '@/lib/report-server-error';
 
@@ -340,10 +340,7 @@ async function generate(
       focus,
       units,
       signal,
-      beforeRequest: runId ? async (attemptModel) => {
-        const { status } = await advanceRun(runId, caller, 'attempt', { p_model: attemptModel });
-        if (status !== 'claimed') throw new DOMException('Generation ended', 'AbortError');
-      } : undefined,
+      beforeRequest: (model) => reserveDispatch(runId, caller, state.reservedId!, model),
       onCards: preview
         ? (cards) =>
             report({
@@ -399,6 +396,10 @@ async function generate(
     );
   } catch (err) {
     if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return cancelled();
+    if (err instanceof ProviderBudgetReached) {
+      return done(NextResponse.json({ error: err.message, limit: err.limit, resetsAt: err.resetsAt }, { status: 429 }),
+        { success: false, errorKind: 'limit' });
+    }
     // Never send raw API errors to the browser; log the details server-side instead.
     console.error('[generate] failed:', err);
     if (err instanceof GeminiError && err.unreadable) {
