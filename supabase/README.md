@@ -52,8 +52,8 @@ soon as it's applied.
 | `20261130000100_set_title_check.sql` | #134 | Applied on 2026-11-30 in the Supabase SQL Editor |
 | `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
 | `20261206000100_class_post_email_recipients.sql` | Student email notifications | Pending. Apply before enabling email delivery |
-| `20261207000100_admin_activity_email.sql` | #182 | Pending. [Apply before deploying the app](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
-| `20261208000100_teacher_activity_notifications.sql` | #183 | Pending. [Apply before deploying the app](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
+| `20261207000100_admin_activity_email.sql` | #182 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, before the app was deployed. Admin email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
+| `20261208000100_teacher_activity_notifications.sql` | #183 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, after the admin migration. Teacher email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
 
 Add a row here whenever you apply a new migration.
 
