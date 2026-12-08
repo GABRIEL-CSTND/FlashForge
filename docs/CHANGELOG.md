@@ -27,6 +27,13 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **SlipMenu overflow, clipping, and downward option order (#196).** Added horizontal
+  and vertical scrollport padding with `overflow-x: hidden` and subtle scrollbar styling
+  when `SlipMenu` needs vertical scrolling so rotated paper slips are not clipped and
+  never trigger a horizontal scrollbar. When `SlipMenu` flips downward near the top of
+  the viewport, options now render in natural top-to-bottom order (`flex-col`) with
+  matching `ArrowUp`/`ArrowDown` navigation, and inline layout styles reset cleanly on
+  viewport resize and reopen.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader
