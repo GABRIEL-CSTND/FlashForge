@@ -4,6 +4,15 @@ import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'rea
 
 const focusable = 'a[href], button, input, select, textarea, [tabindex]';
 
+function isTabStop(item: HTMLElement) {
+  if (item.tabIndex < 0 || item.matches(':disabled, input[type="hidden"]') || item.closest('[hidden], [inert]')) return false;
+  if (typeof item.checkVisibility === 'function') {
+    return item.checkVisibility({ checkVisibilityCSS: true });
+  }
+  // A rendered box excludes display:none ancestors on Safari 16.4.
+  return item.getClientRects().length > 0 && getComputedStyle(item).visibility === 'visible';
+}
+
 export default function ModalDialog({
   titleId, descriptionId, onDismiss, className, children, returnFocusTo,
 }: {
@@ -31,9 +40,7 @@ export default function ModalDialog({
 
   function containTab(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(focusable)].filter(
-      (item) => item.tabIndex >= 0 && !item.matches(':disabled') && item.checkVisibility({ visibilityProperty: true }),
-    );
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(focusable)].filter(isTabStop);
     const active = document.activeElement;
     const first = items[0];
     const last = items.at(-1);
