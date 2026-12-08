@@ -27,6 +27,9 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Admin search loading state (#201).** Submitting the search form on `/admin/sets` or
+  `/admin/users` with an unchanged (or empty) query now re-runs the fetch instead of
+  leaving the page stuck on `"Loading sets..."` or `"Loading users..."`.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader
