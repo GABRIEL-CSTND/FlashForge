@@ -35,6 +35,7 @@ vi.mock('@/lib/supabase', () => {
 
 import HostRoom from '@/components/live/HostRoom';
 import PlayerRoom from '@/components/live/PlayerRoom';
+import QuestionStage from '@/components/live/QuestionStage';
 import { encodeEvent, PROGRESS_MIME, type ProgressEvent } from '@/lib/generation-progress';
 import { newGame, REVEAL_MS, setDeck, toLiveCards, type LiveDeck } from '@/lib/live-game';
 import { memoryTransport } from '@/lib/live-room';
@@ -303,5 +304,59 @@ describe('a live game', () => {
     expect(host.getByRole('region', { name: 'Players' }).textContent).toContain('Amy');
     expect(text(amy)).toContain('Amy (you)');
     expect(localStorage.getItem('flashforge-live-nickname')).toBe('"Amy"');
+  });
+
+  it('restores focus when toggling inline host confirmation (#207)', async () => {
+    const host = screenOf(<HostRoom initial={setDeck(newGame('K7MQ', HOST, 'Gabe', Date.now()), savedDeck)} transport={hub} />);
+    await flush();
+    const closeBtn = host.getByRole('button', { name: 'Close the room' });
+    fireEvent.click(closeBtn);
+    expect(document.activeElement).toBe(host.getByRole('button', { name: 'No' }));
+    fireEvent.click(host.getByRole('button', { name: 'No' }));
+    expect(document.activeElement).toBe(host.getByRole('button', { name: 'Close the room' }));
+  });
+
+  it('locks choice slips and preserves wrong-answer verdict after reload, and keeps focus on reveal (#207)', () => {
+    const baseView = {
+      code: 'K7MQ',
+      phase: 'question' as const,
+      hostId: HOST,
+      hostPlays: true,
+      seconds: 20,
+      deck: { title: 'Bio', count: 2, studyType: 'multiple_choice' as const, source: 'saved' as const },
+      making: null,
+      players: [{ id: AMY, nickname: 'Amy', score: 0, connected: true, host: false }],
+      refused: [],
+      answered: [AMY],
+      tries: {},
+      question: { index: 0, total: 2, label: 'Multiple choice' as const, kind: 'choice' as const, prompt: 'Cell powerhouse?', options: ['Mitochondria', 'Nucleus'], durationMs: 20000, msLeft: 10000 },
+      reveal: null,
+      podium: [],
+      closed: false,
+    };
+
+    const view = render(<QuestionStage view={baseView} me={AMY} deadline={Date.now() + 10000} playing myAnswer={null} onAnswer={vi.fn()} />);
+    for (const opt of ['Mitochondria', 'Nucleus']) {
+      expect((view.getByRole('button', { name: opt }) as HTMLButtonElement).disabled).toBe(true);
+    }
+    expect(view.getByText('Locked in. Waiting for the others…')).toBeTruthy();
+
+    view.rerender(
+      <QuestionStage
+        view={{
+          ...baseView,
+          phase: 'reveal',
+          reveal: { answer: 'Mitochondria', explanation: null, results: [{ id: AMY, correct: false, points: 0 }] },
+        }}
+        me={AMY}
+        deadline={null}
+        playing
+        myAnswer={null}
+        onAnswer={vi.fn()}
+      />
+    );
+    expect(view.getByText('Not this time.')).toBeTruthy();
+    expect(view.queryByText('No answer this time.')).toBeNull();
+    expect(document.activeElement?.textContent).toContain('Answer Mitochondria');
   });
 });

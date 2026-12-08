@@ -46,6 +46,8 @@ export default function QuestionStage({
 }) {
   const wide = useWide();
   const promptRef = useRef<HTMLParagraphElement>(null);
+  const revealRef = useRef<HTMLDivElement>(null);
+  const gotItRef = useRef<HTMLParagraphElement>(null);
   const q = view.question!;
   const reveal = view.phase === 'reveal' ? view.reveal : null;
   const typed = q.kind === 'typed';
@@ -53,16 +55,22 @@ export default function QuestionStage({
   const result = reveal?.results.find((r) => r.id === me);
 
   // A new question: screen readers start on its words (a typed one starts on
-  // the answer line instead, which takes the focus itself).
+  // the answer line instead, which takes the focus itself). When GuessForm
+  // unmounts on a correct typed guess or on reveal, keep focus on the stage.
   useEffect(() => {
-    if (view.phase === 'question' && (!typed || !playing)) promptRef.current?.focus();
-  }, [q.index, view.phase, typed, playing]);
+    if (view.phase === 'question') {
+      if (typed && playing && gotIt) gotItRef.current?.focus();
+      else if (!typed || !playing) promptRef.current?.focus();
+    } else if (view.phase === 'reveal') {
+      revealRef.current?.focus();
+    }
+  }, [q.index, view.phase, typed, playing, gotIt]);
 
   const verdict = !reveal || !playing
     ? null
     : result?.correct
       ? `Right! +${result.points} points`
-      : myAnswer
+      : myAnswer || gotIt
         ? 'Not this time.'
         : 'No answer this time.';
 
@@ -75,7 +83,7 @@ export default function QuestionStage({
         {view.phase === 'question' ? (
           <Countdown key={q.index} deadline={deadline} durationMs={q.durationMs} />
         ) : (
-          <p className="text-sm font-semibold text-on-desk">Time&apos;s up</p>
+          <p role="status" className="text-sm font-semibold text-on-desk">Time&apos;s up</p>
         )}
       </div>
 
@@ -84,7 +92,7 @@ export default function QuestionStage({
           {q.prompt}
         </p>
         {reveal && (
-          <div className="mt-4 space-y-2 border-t border-ink/10 pt-3">
+          <div ref={revealRef} tabIndex={-1} aria-live="polite" className="mt-4 space-y-2 border-t border-ink/10 pt-3 focus:outline-none">
             <p className="font-serif text-xl">
               <span className="text-xs font-semibold uppercase tracking-[0.16em] text-brass-ink">Answer </span>
               <span className="italic">{reveal.answer}</span>
@@ -108,11 +116,11 @@ export default function QuestionStage({
             picked={myAnswer?.given}
             onPick={onAnswer}
             kind={wide ? 'laptop' : 'phone'}
-            locked={!playing || !!reveal}
+            locked={!playing || !!reveal || gotIt}
           />
-          {view.phase === 'question' && playing && myAnswer && (
+          {view.phase === 'question' && playing && (myAnswer || gotIt) && (
             <p role="status" className="text-sm text-on-desk/85">
-              {myAnswer.pending ? 'Sending your pick…' : 'Locked in. Waiting for the others…'}
+              {myAnswer?.pending ? 'Sending your pick…' : 'Locked in. Waiting for the others…'}
             </p>
           )}
         </div>
@@ -122,7 +130,7 @@ export default function QuestionStage({
         <GuessForm key={q.index} onGuess={onAnswer} last={myAnswer} />
       )}
       {typed && view.phase === 'question' && playing && gotIt && (
-        <p role="status" className="paper paper-shadow rounded-md px-5 py-3 text-[15px] font-semibold text-brass-ink">
+        <p ref={gotItRef} tabIndex={-1} role="status" className="paper paper-shadow rounded-md px-5 py-3 text-[15px] font-semibold text-brass-ink focus:outline-none">
           You got it! Waiting for the others…
         </p>
       )}

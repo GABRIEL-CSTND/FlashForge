@@ -27,6 +27,13 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Live game reload state, focus restoration, and announcements (#207).** Locked
+  already-answered choice slips and preserved `"Not this time."` verdicts when
+  reloading mid-question, kept focus on the stage when `GuessForm` unmounts or host
+  confirmations toggle, added `aria-live="polite"` / `role="status"` to question reveal
+  and time-up banners, added a retry button and `role="alert"` to saved-deck load
+  errors in `DeckPicker`, and marked empty nickname errors with `aria-invalid` and
+  `role="alert"` on `/play`.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader

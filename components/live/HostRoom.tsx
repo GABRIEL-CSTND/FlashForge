@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { SECONDS_CHOICES, startProblem, type HostState } from '@/lib/live-game';
 import { realtimeTransport, type LiveTransport } from '@/lib/live-room';
@@ -26,7 +26,20 @@ export default function HostRoom({
   // The host's own picks and guesses, when they play.
   const [mine, setMine] = useState<{ index: number; given: string } | null>(null);
   const [confirming, setConfirming] = useState<'end' | 'close' | null>(null);
+  const prevConfirming = useRef<'end' | 'close' | null>(null);
+  const cancelConfirmRef = useRef<HTMLButtonElement>(null);
+  const triggerRefs = useRef<{ end: HTMLButtonElement | null; close: HTMLButtonElement | null }>({ end: null, close: null });
   const problem = startProblem(state);
+
+  useEffect(() => {
+    const prev = prevConfirming.current;
+    prevConfirming.current = confirming;
+    if (confirming) {
+      cancelConfirmRef.current?.focus();
+    } else if (prev) {
+      triggerRefs.current[prev]?.focus();
+    }
+  }, [confirming]);
 
   const answer = (given: string) => {
     if (view.phase !== 'question' || !view.question) return;
@@ -49,12 +62,19 @@ export default function HostRoom({
         <button type="button" onClick={run} className="brass min-h-9 rounded-full px-3.5 font-semibold">
           Yes
         </button>
-        <button type="button" onClick={() => setConfirming(null)} className="min-h-9 px-1.5 font-semibold hover:underline">
+        <button ref={cancelConfirmRef} type="button" onClick={() => setConfirming(null)} className="min-h-9 px-1.5 font-semibold hover:underline">
           No
         </button>
       </span>
     ) : (
-      <button type="button" onClick={() => setConfirming(what)} className={className}>
+      <button
+        ref={(el) => {
+          triggerRefs.current[what] = el;
+        }}
+        type="button"
+        onClick={() => setConfirming(what)}
+        className={className}
+      >
         {label}
       </button>
     );
