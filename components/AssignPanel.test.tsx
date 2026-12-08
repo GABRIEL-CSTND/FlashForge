@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 type Option = { classId: string; className: string; assignmentId: string | null; dueAt: string | null };
@@ -43,6 +43,22 @@ vi.mock('@/lib/api-client', async (importOriginal) => {
 
 import AssignPanel from '@/components/AssignPanel';
 import { toLocalInputValue } from '@/lib/due-dates';
+
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
+    configurable: true,
+    value: () => true,
+  });
+});
+afterAll(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility');
+});
 
 const onClose = vi.fn();
 const panel = () => render(<AssignPanel setId="s1" setTitle="Photosynthesis" onClose={onClose} />);
@@ -143,11 +159,39 @@ describe('AssignPanel', () => {
     expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
   });
 
+  it('focuses Close and wraps in both directions across enabled controls', async () => {
+    panel();
+    const dialog = screen.getByRole('dialog', { name: 'Assign to class' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(document.activeElement).toBe(close);
+    expect(dialog.getAttribute('aria-describedby')).toBe(screen.getByText('Photosynthesis').id);
+
+    await screen.findByRole('checkbox', { name: /Bio 101/ });
+    const category = screen.getByLabelText('Category');
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false);
+    expect(document.activeElement).toBe(category);
+    expect(fireEvent.keyDown(category, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it('restores the opener after dismissing and discards unsubmitted selections', async () => {
+    const opener = render(<button>Assign this set</button>).getByRole('button');
+    opener.focus();
+    const first = panel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Bio 101/ }));
+    first.unmount();
+    expect(document.activeElement).toBe(opener);
+    expect(state.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    panel();
+    expect((await screen.findByRole('checkbox', { name: /Bio 101/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
   it('closes with the Close button or Escape', async () => {
     panel();
     await screen.findByRole('checkbox', { name: /Bio 101/ });
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

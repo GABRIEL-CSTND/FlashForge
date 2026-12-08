@@ -1,0 +1,61 @@
+'use client';
+
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
+
+const focusable = 'a[href], button, input, select, textarea, [tabindex]';
+
+export default function ModalDialog({
+  titleId, descriptionId, onDismiss, className, children, returnFocusTo,
+}: {
+  titleId: string;
+  descriptionId?: string;
+  onDismiss: () => void;
+  className: string;
+  children: ReactNode;
+  returnFocusTo?: HTMLElement | null;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const opener = useRef(returnFocusTo);
+
+  useLayoutEffect(() => {
+    const dialog = ref.current!;
+    const previous = opener.current ?? document.activeElement;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+
+    return () => {
+      dialog.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
+    };
+  }, []);
+
+  function containTab(event: KeyboardEvent<HTMLDialogElement>) {
+    if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(focusable)].filter(
+      (item) => item.tabIndex >= 0 && !item.matches(':disabled') && item.checkVisibility({ visibilityProperty: true }),
+    );
+    const active = document.activeElement;
+    const first = items[0];
+    const last = items.at(-1);
+    if (!items.includes(active as HTMLElement) || active === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
+
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={titleId}
+      aria-describedby={descriptionId}
+      onCancel={(event) => {
+        event.preventDefault();
+        onDismiss();
+      }}
+      onKeyDown={containTab}
+      className={`m-auto backdrop:bg-black/60 ${className}`}
+    >
+      {children}
+    </dialog>
+  );
+}
