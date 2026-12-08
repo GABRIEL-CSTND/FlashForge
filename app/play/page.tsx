@@ -33,15 +33,23 @@ export default function PlayPage() {
   const [codeError, setCodeError] = useState('');
   const [nameError, setNameError] = useState('');
   const [opening, setOpening] = useState(false);
+  const [hostError, setHostError] = useState('');
   const nickname = name ?? (remembered || profile?.displayName?.split(/\s+/)[0] || '');
 
   const host = async () => {
     setOpening(true);
-    const room = await claimRoomCode(realtimeTransport);
-    const hostName = nickname.trim() ? cleanNickname(nickname) : 'Host';
-    if (nickname.trim()) rememberNickname(hostName);
-    saveHostGame(newGame(room, newId(), hostName, Date.now()));
-    router.push(`/play/${room}${deckQuery()}`);
+    setHostError('');
+    try {
+      const room = await claimRoomCode(realtimeTransport);
+      const hostName = nickname.trim() ? cleanNickname(nickname) : 'Host';
+      if (nickname.trim()) rememberNickname(hostName);
+      saveHostGame(newGame(room, newId(), hostName, Date.now()));
+      router.push(`/play/${room}${deckQuery()}`);
+    } catch {
+      setHostError('Could not open a room right now. Check your connection and try again.');
+    } finally {
+      setOpening(false);
+    }
   };
 
   const join = () => {
@@ -97,6 +105,11 @@ export default function PlayPage() {
           <button type="button" onClick={host} disabled={opening} className="btn btn-primary btn-lg mt-5 rounded-full px-6">
             {opening ? 'Opening a room…' : 'Open a room'}
           </button>
+          {hostError && (
+            <p role="alert" className="mt-3 text-sm font-medium text-pencil">
+              {hostError}
+            </p>
+          )}
         </section>
 
         <form

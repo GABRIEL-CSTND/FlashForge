@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Save Set and Open Room error recovery (#202).** Wrapped `handleSave` on `/` and
+  `host()` on `/play` in `try/catch` so network or room-claim failures re-enable the
+  buttons and show an accessible error message instead of staying stuck on `"Saving..."`
+  or `"Opening a room…"`.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader
