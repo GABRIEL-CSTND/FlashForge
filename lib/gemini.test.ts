@@ -50,6 +50,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('generation cancellation', () => {
+  it('does not dispatch when cancelled during the async attempt claim', async () => {
+    const controller = new AbortController();
+    mockModel(() => reply(flashcards(10)));
+    const beforeRequest = vi.fn(async () => controller.abort());
+    await expect(generateStudyItems('Long synthetic study notes.', 'flashcard', {
+      beforeRequest, signal: controller.signal,
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(beforeRequest).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  it('aborts an active provider call and never retries or falls back', async () => {
+    const controller = new AbortController();
+    let entered!: () => void;
+    const dispatched = new Promise<void>((resolve) => { entered = resolve; });
+    const fetchModel = vi.fn((_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+        entered();
+      })
+    );
+    vi.stubGlobal('fetch', fetchModel);
+    const pending = generateStudyItems('Long synthetic study notes.', 'flashcard', { signal: controller.signal });
+    await dispatched;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchModel).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('question count (#65)', () => {
   it('asks for a few spares and the right minimum', () => {
     expect(requestedCount('flashcard', 10)).toBe(12);

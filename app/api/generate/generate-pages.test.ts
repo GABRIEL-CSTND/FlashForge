@@ -6,9 +6,10 @@ vi.mock('next/server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next/server')>();
   return { ...actual, after: () => {} };
 });
+vi.mock('@/lib/generation-runs', () => ({ RUN_HEADER: 'x-generation-run' }));
 const gate = vi.hoisted(() => ({ refuse: false }));
 vi.mock('@/lib/generation-logs', () => ({
-  identifyCaller: async () => null,
+  identifyCaller: async () => ({ userId: null, role: null, ipHash: null }),
   startGeneration: async () =>
     gate.refuse ? { allowed: false, limit: 5, resetsAt: '2026-11-02T07:00:00+00:00' } : { allowed: true, id: 1 },
   recordGeneration: async () => {},

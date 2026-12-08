@@ -11,7 +11,7 @@ import type { LimitReason } from '@/lib/generation-limits';
 // using the AI, then fills it in
 // with recordGeneration() through after(), once the response has been sent.
 
-export type GenerationErrorKind = 'no_file' | 'unreadable' | 'ai_busy' | 'ai_failed' | 'server_error' | 'limit';
+export type GenerationErrorKind = 'no_file' | 'unreadable' | 'ai_busy' | 'ai_failed' | 'server_error' | 'limit' | 'cancelled';
 
 export interface GenerationLog {
   studyType: StudyType;

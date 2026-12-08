@@ -161,7 +161,7 @@ describe('/api/generate progress', () => {
     ]);
   });
 
-  it('logs the real outcome even when the browser leaves before the guide is ready', async () => {
+  it('accounts for a dispatched provider request and skips History when the browser leaves', async () => {
     let release!: () => void;
     const aiWorking = new Promise<void>((resolve) => (release = resolve));
     gemini.run = async (onRequest) => {
@@ -184,8 +184,9 @@ describe('/api/generate progress', () => {
     release();
     await logging;
     expect(fake.current!.db.rows.generation_logs).toEqual([
-      expect.objectContaining({ user_id: STUDENT.id, success: true, error_kind: null, model: FIRST, requests: { [FIRST]: 1 } }),
+      expect.objectContaining({ user_id: STUDENT.id, success: false, error_kind: 'cancelled', requests: { [FIRST]: 1 } }),
     ]);
+    expect(fake.current!.db.rows.guide_history ?? []).toEqual([]);
   });
 
   it('answers with plain JSON, exactly as before, when progress is not asked for', async () => {

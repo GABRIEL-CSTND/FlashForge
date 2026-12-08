@@ -31,7 +31,7 @@ vi.mock('@/lib/web-page', async (importOriginal) => {
   return { ...actual, fetchWebPage: vi.fn((url: string) => web.fetch!(url)) };
 });
 vi.mock('unpdf', () => ({
-  getDocumentProxy: async () => ({}),
+  getDocumentProxy: async () => ({ loadingTask: { destroy: async () => {} } }),
   // Like the real one: a list of pages when pages are kept apart, one string when merged.
   extractText: async (_pdf: unknown, options?: { mergePages?: boolean }) => ({
     text: options?.mergePages === false ? [pdf.text] : pdf.text,
