@@ -18,7 +18,7 @@ import {
 } from '@/lib/student-notifications';
 
 // Cohesive bell icon matching the 2px stroke weight of StudyTools.tsx icons.
-function BellIcon({ ringing }: { ringing: boolean }) {
+export function BellIcon({ ringing }: { ringing: boolean }) {
   return (
     <svg
       width={18}

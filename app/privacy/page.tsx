@@ -133,7 +133,13 @@ export default function PrivacyPage() {
             <strong className="text-ink">Class emails.</strong> When class email notifications are enabled, FlashForge uses Resend to notify enrolled students at their verified email address. The email contains the kind of post and a link to My Classes. Study materials and file contents stay in FlashForge.
           </p>
           <p>
+            <strong className="text-ink">Teacher activity notifications.</strong> Teachers can see when students join their class or complete its assignments and quizzes. When teacher email alerts are enabled, FlashForge uses Resend to send the event type, time, and a link to the class to the teacher&apos;s verified address.
+          </p>
+          <p>
             <strong className="text-ink">Administrators:</strong> Admins can see every account&apos;s email, name and role, and change roles. They can open or delete any saved deck, and they see its owner&apos;s email. They can also see how many study guides each person has made with the AI. They can&apos;t see your History.
+          </p>
+          <p>
+            <strong className="text-ink">Admin activity notifications.</strong> FlashForge notifies administrators in the app about new registrations, every sign-in, and recorded account, study, and class activity. When admin email alerts are enabled, FlashForge also uses Resend to email verified administrators when a new user registers. Alerts include the event type, time, and account ID when available. Study content and class files stay in FlashForge.
           </p>
           <p>
             <strong className="text-ink">Google&apos;s Gemini AI:</strong> What you put on the notes sheet (a file&apos;s text, a photo, your notes, or the page a link or topic leads to) is sent to Google&apos;s Gemini API to write your cards. FlashForge uses the API&apos;s free tier, and under Google&apos;s terms for it, Google may use what&apos;s sent, and the cards it writes, to improve its products, and people at Google may read them. So don&apos;t put anything private or sensitive on the sheet.

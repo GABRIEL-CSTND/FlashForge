@@ -58,6 +58,26 @@ with the next release of `dev` to `main`.
 
 ### Added
 
+- **Teacher activity notifications (#183):** teachers get a header notification bell
+  (`ActivityNotificationBell.tsx`) with a server-saved unread badge when a student joins
+  one of their classes or completes one of its assignments or quizzes (up to 100 recent
+  alerts per teacher, with a link to the class; private practice and other teachers'
+  classes are excluded, and alerts disappear if the student leaves or is removed). When
+  teacher email alerts are enabled, the shared Resend worker also emails the teacher's
+  verified address. Migration `20261208000100_teacher_activity_notifications.sql` (apply
+  before deploying the app).
+- **Admin activity notifications (#182):** admins get a header notification bell
+  (`ActivityNotificationBell.tsx`) listing the latest 100 recorded events per admin with
+  server-saved read state across devices: new user registrations, every sign-in, account
+  deletions, profile name changes, role choices, generated and deleted History guides,
+  saved, edited, renamed and deleted sets, completed study attempts, class and assignment
+  changes, and admin audit actions. **Admin → Users** now also searches by exact account
+  UUID so admins can look up an alert's `Account ID`. When admin email delivery is
+  enabled, a signed `pg_cron` worker (`/api/internal/admin-activity-email`) emails
+  verified admins via Resend on **new user registrations** (`New user registered`), while
+  keeping sign-ins and routine activity in the bell so Resend's 100/day free quota is
+  preserved. Migration `20261207000100_admin_activity_email.sql` (apply before deploying
+  the app).
 - **See the cards in the Got it and Missed it piles (#149):** the top card on each
   non-empty flashcard pile shows its term in the laptop layout. **View** on the pile label
   or **View cards** below the phone tray opens a dialog listing the sorted cards with their

@@ -62,9 +62,10 @@ Create `.env.local` in the project root. It's gitignored; never commit it.
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase → Project Settings → API → `anon` key | Browser (safe to expose; RLS and table grants protect the data) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase → Project Settings → API → `service_role` key | **Server only.** It bypasses RLS, so never use it in client code |
 | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/apikey) | Server only (`lib/gemini.ts`) |
-| `RESEND_API_KEY` | Optional. API key for the team's Resend project | Server only. Set with both class notification variables to enable email |
-| `CLASS_NOTIFICATIONS_FROM` | Optional. Sender address on a verified Resend domain | Server only. From address for class post emails |
-| `CLASS_NOTIFICATIONS_SITE_URL` | Optional. Public HTTPS URL for FlashForge | Server only. Destination for the My Classes link |
+| `RESEND_API_KEY` | Optional. API key for the team's Resend project | Server only. Shared by student, teacher and admin email notifications |
+| `CLASS_NOTIFICATIONS_FROM` | Optional. Sender address on a verified Resend domain | Server only. Shared From address for notification emails |
+| `CLASS_NOTIFICATIONS_SITE_URL` | Optional. Public HTTPS URL for FlashForge | Server only. Base URL for notification links |
+| `ADMIN_NOTIFICATIONS_SECRET` | Optional. Random secret shared with Supabase Vault | Server only. Authenticates the [activity email job](docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
 | `IP_HASH_SECRET` | Optional: any long random string | Server only. Key for hashing signed-out visitors' IPs for the daily limits (#63); defaults to the service-role key |
 | `SENTRY_DSN` | Optional. DSN for a FlashForge Sentry project | Server only. Enables server error reports (#136) |
 | `NEXT_PUBLIC_ERROR_REPORTING_ENABLED` | Optional. Set to `true` at build time alongside `SENTRY_DSN` | Enables browser error reports through FlashForge (#136) |
@@ -144,11 +145,14 @@ app/
   api/admin/sets/       Admin API: list sets (GET), delete one (DELETE [id])
   api/admin/usage/      Admin API: generation usage for the last 14 days, and the daily limits
   api/admin/limits/     Admin API: change the daily generation limits (PUT)
+  api/admin/notifications/  Admin activity inbox (#182): list latest 100 alerts (GET), mark alerts read (POST)
   api/teacher/classes/  Teacher class API (list/create, rename/delete, new code, remove student,
                         change due date / unassign, student results, one student's attempts,
                         an assignment's hardest questions)
   api/teacher/sets/[id]/assignments/  Assign a set to the teacher's classes
+  api/teacher/notifications/  Teacher activity inbox (#183): list latest 100 class alerts (GET), mark alerts read (POST)
   api/student/classes/  Student class API (list with assignments and my progress, join with a code, leave)
+  api/internal/admin-activity-email/  POST: signed cron worker that sends queued admin sign-up and teacher activity emails via Resend (#182, #183)
 components/
   StudyViewer.tsx       Study screen: flashcards and quizzes, each on its own desk; reports each finish
   study/FlashcardDesk.tsx  Flashcards on the desk: deck, card, Got it / Missed it piles, Flip / Type / Match, read aloud
@@ -176,8 +180,9 @@ components/
   desk/PageTurn.tsx     The sheet; turns the page on every navigation (React ViewTransition) and eases it in on Back
   desk/view-transition.ts  React's ViewTransition, looked up, since the tests' React doesn't have it
   desk/DeskTurn.tsx     Turns one view of a page into another the same way (the home page's notes sheet, deck being made, new cards)
-  desk/CardBox.tsx      Card box (top left): FlashForge for a new guide, student notification bell (#110), Play live, full screen (#126), and a tab for each section the role can open
+  desk/CardBox.tsx      Card box (top left): FlashForge for a new guide, notification bell for students (#110), teachers (#183) and admins (#182), Play live, full screen (#126), and a tab for each section the role can open
   desk/NotificationBell.tsx  Students' bell for new teacher posts, with its list (#110); reloads when a page opens or the window gets focus
+  desk/ActivityNotificationBell.tsx  Teachers' (#183) and admins' (#182) activity bell on the card box, with server-saved read state
   desk/LibraryCard.tsx  Library card (top right): name, role and Sign out, or Sign in with Google
   desk/PaperCard.tsx    A card with two faces that turns over
   desk/FullscreenToggle.tsx  Full-screen button on the front of the card box, where the browser allows it (#126)
@@ -234,6 +239,10 @@ lib/
   student-classes.ts    Joining/leaving classes and the wrong-code rate limit (server-only)
   assignments.ts        Assigning sets to classes, scoped to the teacher/student (server-only)
   student-notifications.ts  Students' notification bell (#110): the list, what's been read (localStorage), what reloads it (browser-only)
+  activity-inbox-route.ts  Shared GET/POST handler for the admin and teacher notification inbox routes (server-only)
+  admin-activity-email.ts  Queues route-level admin activity after the response and sends queued admin sign-up and teacher activity emails via Resend (server-only)
+  class-post-email.ts   Emails verified enrolled students via Resend when a teacher posts an item or file to a class (server-only)
+  notification-email-config.ts  Validates the shared Resend API key, sender address and HTTPS site URL (server-only)
   due-dates.ts          Due-date checks, local-time display, Overdue, sorting (shared)
   attempts.ts           Saving study results, scored from the real cards; recent scores, progress (server-only)
   class-results.ts      A teacher's view of student results, scoped like the attempts RLS (server-only)
