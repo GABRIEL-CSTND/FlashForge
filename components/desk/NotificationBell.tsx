@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { useUser } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
@@ -50,11 +50,13 @@ export default function NotificationBell() {
   const isStudent = !!userId && profile?.role === 'student';
 
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState<StudentNotificationItem[]>([]);
+  const [items, setItems] = useState<StudentNotificationItem[] | null>(null);
+  const [loadError, setLoadError] = useState(false);
   // What screen readers hear: posts that arrive while a page is open, not the
   // count on every page load (the bell's label carries the count).
   const [announcement, setAnnouncement] = useState('');
   const seenIdsRef = useRef<Set<string> | null>(null);
+  const requestVersionRef = useRef(0);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const panelId = useId();
@@ -64,9 +66,14 @@ export default function NotificationBell() {
 
   const loadNotifications = useCallback(async () => {
     if (!isStudent) return;
+    const version = ++requestVersionRef.current;
     try {
       const res = await apiFetch('/api/student/classes');
-      if (!res.ok || !Array.isArray(res.data?.classes)) return;
+      if (version !== requestVersionRef.current) return;
+      if (!res.ok || !Array.isArray(res.data?.classes)) {
+        setLoadError(true);
+        return;
+      }
       const classes = (res.data.classes as StudentClassPostSource[]).map((c) => ({ ...c }));
       if (classes.length > 0 && typeof supabase?.from === 'function') {
         try {
@@ -77,6 +84,7 @@ export default function NotificationBell() {
               'class_id',
               classes.map((c) => c.id)
             );
+          if (version !== requestVersionRef.current) return;
           if (Array.isArray(fileRows)) {
             const byClass = new Map<string, { id: string; name: string; createdAt: string }[]>();
             for (const row of fileRows as { id: string; class_id: string; name: string; created_at: string }[]) {
@@ -92,14 +100,16 @@ export default function NotificationBell() {
           // Class files are optional if query is unavailable.
         }
       }
+      if (version !== requestVersionRef.current) return;
       const next = buildStudentNotifications(classes);
       const seen = seenIdsRef.current;
       seenIdsRef.current = new Set(next.map((item) => item.id));
       const fresh = seen ? next.filter((item) => !seen.has(item.id)).length : 0;
       if (fresh > 0) setAnnouncement(`${fresh} new post${fresh === 1 ? '' : 's'} from your teachers`);
+      setLoadError(false);
       setItems(next);
     } catch {
-      // Silently ignore network/mock errors in header background fetch.
+      if (version === requestVersionRef.current) setLoadError(true);
     }
   }, [isStudent]);
 
@@ -115,10 +125,34 @@ export default function NotificationBell() {
     return () => {
       clearTimeout(timer);
       unsubscribe();
-      // Someone else signing in starts with nothing seen.
+      // Invalidate any in-flight fetch and start fresh if another user signs in.
+      requestVersionRef.current += 1;
       seenIdsRef.current = null;
     };
   }, [isStudent, userId, loadNotifications]);
+
+  useLayoutEffect(() => {
+    const el = panelRef.current;
+    if (!open || !el) return;
+    const place = () => {
+      el.style.transform = '';
+      const margin = 16;
+      const box = el.getBoundingClientRect();
+      const shift =
+        box.right > window.innerWidth - margin
+          ? window.innerWidth - margin - box.right
+          : box.left < margin
+            ? margin - box.left
+            : 0;
+      if (shift) el.style.transform = `translateX(${Math.round(shift)}px)`;
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      el.style.transform = '';
+    };
+  }, [open]);
 
   // Close on Escape or pointerdown outside the bell and dropdown panel.
   useEffect(() => {
@@ -144,7 +178,7 @@ export default function NotificationBell() {
 
   if (!isStudent) return null;
 
-  const unreadItems = items.filter((item) => !readIds.has(item.id));
+  const unreadItems = (items ?? []).filter((item) => !readIds.has(item.id));
   const unreadCount = unreadItems.length;
   const badgeText = unreadCount > 9 ? '9+' : String(unreadCount);
   const bellLabel =
@@ -166,7 +200,7 @@ export default function NotificationBell() {
   const handleMarkAllRead = () => {
     markAllNotificationsRead(
       userId,
-      items.map((item) => item.id)
+      (items ?? []).map((item) => item.id)
     );
   };
 
@@ -210,7 +244,7 @@ export default function NotificationBell() {
           id={panelId}
           role="region"
           aria-labelledby={headingId}
-          className="paper paper-shadow absolute inset-x-0 top-[calc(100%+6px)] z-50 rounded-lg border border-ink/15 p-3.5 text-ink sm:inset-x-auto sm:left-0 sm:top-[calc(100%+10px)] sm:w-96"
+          className="paper paper-shadow absolute inset-x-0 top-[calc(100%+6px)] z-50 rounded-lg border border-ink/15 p-3.5 text-ink sm:inset-x-auto sm:left-0 sm:top-[calc(100%+10px)] sm:w-96 sm:max-w-[calc(100vw-2rem)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-ink/15 pb-2.5">
             <div>
@@ -237,11 +271,23 @@ export default function NotificationBell() {
             )}
           </div>
 
-          {items.length === 0 ? (
+          {loadError && (
+            <p role="status" className="my-3 text-sm text-muted">
+              Could not refresh notifications.{' '}
+              <button type="button" onClick={() => void loadNotifications()} className="font-semibold underline">
+                Try again
+              </button>
+            </p>
+          )}
+          {!loadError && items === null && (
+            <p className="py-6 text-center font-sans text-sm text-muted">Loading notifications…</p>
+          )}
+          {!loadError && items?.length === 0 && (
             <p className="py-6 text-center font-sans text-sm text-muted">
               No teacher posts yet. When your teacher assigns a deck or quiz, it will show up here.
             </p>
-          ) : (
+          )}
+          {!!items?.length && (
             <ul
               aria-label="Recent teacher posts"
               className="mt-2 max-h-80 divide-y divide-ink/10 overflow-y-auto"
