@@ -94,6 +94,9 @@ describe('Privacy page (#88)', () => {
     expect(text).toMatch(/isn't saved: no scores, no nicknames/);
     // Class files (#112): the class's students download them; they go with the class.
     expect(text).toMatch(/its students can download them, and they.re deleted with the class/);
+    // Admin activity notifications (#182): in-app alerts include every sign-in; emails are only for new registrations.
+    expect(text).toMatch(/notifies administrators in the app about new registrations, every sign-in, and recorded account, study, and class activity/);
+    expect(text).toMatch(/uses Resend to email verified administrators when a new user registers/);
   });
 
   it('shows sign-in prompt in the deletion section when signed out', () => {

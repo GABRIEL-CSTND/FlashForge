@@ -1,7 +1,8 @@
 begin;
 
 -- Enable the email queue explicitly after deploying the sender. The in-app
--- inbox starts collecting when this migration is applied.
+-- inbox starts collecting registrations, sign-ins, and recorded activity when
+-- this migration is applied; admin emails are queued only for new registrations.
 create table private.admin_activity_email_settings (
   singleton boolean primary key default true check (singleton),
   enabled boolean not null default false
@@ -56,7 +57,12 @@ begin
     ) older where p.role = 'admin'
   ) expired where n.id = expired.id;
 
-  if not exists (select from private.admin_activity_email_settings where singleton and enabled) then return; end if;
+  -- Only new registrations queue admin emails so Resend's daily quota isn't
+  -- used up by routine sign-ins and study activity; all events stay in the bell.
+  if p_action <> 'New user registered'
+    or not exists (select from private.admin_activity_email_settings where singleton and enabled) then
+    return;
+  end if;
 
   begin
     insert into private.admin_activity_email_queue (actor_id, recipient_id, recipient_email_hash, action, occurred_at)

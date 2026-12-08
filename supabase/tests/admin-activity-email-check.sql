@@ -1,4 +1,4 @@
--- Run against the test database. All fixture and queue changes roll back.
+-- Run against the database. All fixture, role, and queue changes roll back.
 begin;
 
 do $$
@@ -7,12 +7,16 @@ declare
   admin_two uuid := gen_random_uuid();
   unverified_admin uuid := gen_random_uuid();
   member uuid := gen_random_uuid();
+  member_two uuid := gen_random_uuid();
   room uuid;
   first_delivery record;
   retry_delivery record;
   inbox_id uuid;
   other_inbox_id uuid;
 begin
+  -- Demote existing live admins inside this rolled-back transaction so counts
+  -- depend only on the fixture admins created below.
+  update public.profiles set role = 'student' where role = 'admin';
   delete from private.admin_activity_email_queue;
   delete from private.admin_activity_inbox;
   update private.admin_activity_email_settings set enabled = false;
@@ -39,14 +43,22 @@ begin
   update public.classes set name = name where id = room;
   perform public.queue_admin_activity(member, 'Saved a study set');
 
-  if (select count(*) from private.admin_activity_email_queue where actor_id = member) <> 8
+  -- Only new registrations queue admin emails; sign-ins and other activity go to the bell only.
+  if (select count(*) from private.admin_activity_email_queue) <> 2
     or (select count(*) from private.admin_activity_email_queue where action = 'New user registered' and actor_id = member) <> 2
-    or (select count(*) from private.admin_activity_email_queue where action = 'Signed in' and actor_id = member) <> 2
-    or (select count(*) from private.admin_activity_email_queue where action = 'Joined a class' and actor_id = member) <> 2
-    or (select count(*) from private.admin_activity_email_queue where action = 'Saved a study set' and actor_id = member) <> 2
     or exists (select from private.admin_activity_email_queue where recipient_id not in (admin_one, admin_two))
-    or exists (select from private.admin_activity_email_queue where action = 'Updated a class') then
-    raise exception 'Wrong events or admin recipients';
+    or exists (select from private.admin_activity_email_queue where action <> 'New user registered') then
+    raise exception 'Wrong email events or admin recipients';
+  end if;
+
+  if (select count(*) from public.list_admin_activity_inbox(admin_one) where actor_id = member) <> 4
+    or not exists (select from public.list_admin_activity_inbox(admin_one) where action = 'New user registered' and actor_id = member)
+    or not exists (select from public.list_admin_activity_inbox(admin_one) where action = 'Signed in' and actor_id = member)
+    or not exists (select from public.list_admin_activity_inbox(admin_one) where action = 'Joined a class' and actor_id = member)
+    or not exists (select from public.list_admin_activity_inbox(admin_one) where action = 'Saved a study set' and actor_id = member)
+    or not exists (select from public.list_admin_activity_inbox(admin_one) where action = 'Created a class' and actor_id = admin_one)
+    or exists (select from public.list_admin_activity_inbox(admin_one) where action = 'Updated a class') then
+    raise exception 'Wrong in-app inbox events';
   end if;
 
   select id into strict inbox_id from public.list_admin_activity_inbox(admin_one)
@@ -65,20 +77,20 @@ begin
     raise exception 'Demoted admin can still read their inbox';
   end if;
   create temporary table claimed_emails on commit drop as select * from public.claim_admin_activity_emails();
-  if (select count(*) from claimed_emails) <> 5
+  if (select count(*) from claimed_emails) <> 1
     or exists (select from claimed_emails where email <> admin_one || '@example.test')
     or exists (select from public.claim_admin_activity_emails()) then
     raise exception 'Claims included a demoted admin or duplicated a lease';
   end if;
 
-  select * into first_delivery from claimed_emails where action = 'New user registered';
+  select * into strict first_delivery from claimed_emails where action = 'New user registered';
   perform public.finish_admin_activity_email(first_delivery.id, gen_random_uuid(), 'accepted', 60);
   if not exists (select from private.admin_activity_email_queue where id = first_delivery.id and status = 'pending') then
     raise exception 'An unrelated lease updated delivery';
   end if;
   perform public.finish_admin_activity_email(first_delivery.id, first_delivery.lease, 'pending', 120);
   update private.admin_activity_email_queue set available_at = now() where id = first_delivery.id;
-  select * into retry_delivery from public.claim_admin_activity_emails();
+  select * into strict retry_delivery from public.claim_admin_activity_emails();
   if retry_delivery.id is distinct from first_delivery.id or retry_delivery.lease is not distinct from first_delivery.lease then
     raise exception 'Retry should preserve the delivery ID and rotate the lease';
   end if;
@@ -87,6 +99,9 @@ begin
     raise exception 'Could not record acceptance';
   end if;
 
+  -- Queue a fresh registration email, then change admin_one's email before claiming.
+  insert into auth.users (id, aud, role, email, email_confirmed_at)
+  values (member_two, 'authenticated', 'authenticated', member_two || '@example.test', now());
   update auth.users set email = 'changed-' || admin_one || '@example.test' where id = admin_one;
   update private.admin_activity_email_queue set available_at = now() where status = 'pending';
   if exists (select from public.claim_admin_activity_emails()) then raise exception 'Queued activity reached a changed address'; end if;
@@ -97,7 +112,8 @@ begin
   delete from auth.users where id = member;
   if exists (select from private.admin_activity_email_queue where actor_id = member)
     or exists (select from private.admin_activity_inbox where actor_id = member)
-    or (select count(*) from private.admin_activity_email_queue where action = 'Deleted an account' and actor_id is null) <> 1 then
+    or exists (select from private.admin_activity_email_queue where action = 'Deleted an account')
+    or (select count(*) from private.admin_activity_inbox where action = 'Deleted an account' and actor_id is null) <> 2 then
     raise exception 'Account deletion retained identifiable events or missed the deletion alert';
   end if;
   if has_function_privilege('authenticated', 'public.queue_admin_activity(uuid,text)', 'execute')

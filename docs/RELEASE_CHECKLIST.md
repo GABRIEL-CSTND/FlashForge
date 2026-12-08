@@ -106,23 +106,35 @@ Start this rollout after the feature PR has been reviewed and merged into `dev`.
 
 ## Admin activity notifications (#182)
 
-Roll out after the PR is reviewed and merged. Test with a separate Supabase
-environment and its own Vercel deployment and secret before enabling production.
+FlashForge uses a single Supabase project shared with the live site. **Apply the
+database migrations before deploying the app** (merging into `dev` for preview or
+releasing `dev` to `main`): as soon as the new app build is deployed, the admin
+and teacher header bells call `list_admin_activity_inbox()` and
+`list_teacher_activity_inbox()` on open and every 30 seconds, so deploying the app
+before the migrations would show *"Could not refresh notifications."* and log
+server errors every 30 seconds for each open tab.
 
-1. Apply `supabase/migrations/20261207000100_admin_activity_email.sql`. Run
-   `supabase/tests/admin-activity-email-check.sql` in the test database. Email
-   delivery starts disabled. The in-app inbox starts collecting when
-   the migration is applied and keeps the latest 100 alerts per admin.
+1. **Before deploying the code**, apply `supabase/migrations/20261207000100_admin_activity_email.sql`
+   (and `supabase/migrations/20261208000100_teacher_activity_notifications.sql` below)
+   to the Supabase database, then run `supabase/tests/admin-activity-email-check.sql`
+   (all test fixtures and temporary role changes roll back). Email delivery starts
+   disabled (`enabled = false`). The in-app admin bell starts collecting registrations,
+   sign-ins, and recorded activity when the migration is applied and keeps the latest
+   100 alerts per admin; when email is enabled in step 3, Resend only emails verified
+   admins on **new user registrations** (`New user registered`) so routine sign-ins and
+   study activity stay well below Resend's 100-emails/day free limit.
 2. Configure Vercel with the shared Resend key, verified sender, and HTTPS site
    URL from the student email setup. Set `ADMIN_NOTIFICATIONS_SECRET` to a
    random secret of at least 32 bytes (for example, `openssl rand -hex 32`).
    Deploy the reviewed code. The site URL must reach the deployed route directly
    without sign-in, Vercel Deployment Protection, or a redirect.
 3. Enable `pg_net`, `pg_cron`, Vault and `pgcrypto` in Supabase. In Vault, store
-   that environment's secret as `flashforge_admin_notifications_secret` and the
-   exact HTTPS job URL ending in `/api/internal/admin-activity-email` as
+   the secret as `flashforge_admin_notifications_secret` and the exact HTTPS job
+   URL ending in `/api/internal/admin-activity-email` as
    `flashforge_admin_notifications_url`. The SQL below assumes Supabase's
-   default `extensions` schema for `pgcrypto`. Run it as the database owner.
+   default `extensions` schema for `pgcrypto`, invokes the HTTP worker only when
+   due pending rows exist, and schedules a daily cleanup job so `cron.job_run_details`
+   does not grow unbounded by ~1,440 rows a day. Run it as the database owner.
 
    ```sql
    select cron.schedule('flashforge-admin-activity-email', '* * * * *', $job$
@@ -144,37 +156,59 @@ environment and its own Vercel deployment and secret before enabling production.
        ),
        timeout_milliseconds := 55000
      )
-     from config where config.secret is not null and config.url like 'https://%';
+     from config
+     where config.secret is not null
+       and config.url like 'https://%'
+       and exists (
+         select 1
+         from private.admin_activity_email_queue q
+         join private.admin_activity_email_settings s on s.singleton
+         where q.status = 'pending'
+           and q.available_at <= now()
+           and ((s.enabled and q.teacher_notification_id is null)
+             or (s.teacher_email_enabled and q.teacher_notification_id is not null))
+       );
    $job$);
+
+   select cron.schedule('flashforge-prune-cron-history', '0 3 * * *', $prune$
+     delete from cron.job_run_details where end_time < now() - interval '7 days';
+     delete from private.admin_activity_email_queue where occurred_at < now() - interval '7 days';
+   $prune$);
 
    update private.admin_activity_email_settings set enabled = true where singleton;
    ```
 
-4. Register a test Google account and complete a study attempt in the test
-   environment. Verify both events in the admin notification bell and in a
-   verified test admin's email inbox. Confirm the badge clears after marking
-   alerts as read and stays clear in a second browser after refreshing. Search
-   by the account ID under **Admin → Users**. Confirm the test user has no admin
-   bell and an unverified admin receives in-app alerts only.
-5. Repeat the setup for the production release after the test passes. For
-   delivery troubleshooting, check the Vercel function logs, Resend dashboard,
-   and status counts in `private.admin_activity_email_queue`. The sender retries
-   for up to 23 hours after the first claim. Queue records expire after seven days
-   while the worker is running. To pause email collection and new email sends,
-   set `enabled` to `false`. To remove the schedule, run
-   `select cron.unschedule('flashforge-admin-activity-email');` as the owner.
+4. Register a test Google account and complete a study attempt. Verify that
+   both events appear in the admin notification bell, and that the verified admin's
+   email inbox receives the new-registration alert (without an email for the sign-in
+   or study attempt). Confirm the badge clears after marking alerts as read and
+   stays clear in a second browser after refreshing. Search by the account ID under
+   **Admin → Users**. Confirm the test user has no admin bell and an unverified
+   admin receives in-app alerts only.
+5. Record the production migration date in `supabase/README.md`. For delivery
+   troubleshooting, check the Vercel function logs, Resend dashboard, and status
+   counts in `private.admin_activity_email_queue`. The sender retries for up to
+   23 hours after the first claim. Queue records and `cron.job_run_details` rows
+   expire after seven days. To pause admin email collection and sends, set `enabled`
+   to `false`. To remove the schedules, run
+   `select cron.unschedule('flashforge-admin-activity-email');` and
+   `select cron.unschedule('flashforge-prune-cron-history');` as the owner.
 
-Activity covers registrations, new sign-in sessions, profile changes, saved study
-actions, class activity and admin audit actions. Page views, local study interactions,
-live game messages and signed-out use are outside the recorded activity scope.
+In-app admin activity covers registrations, every new sign-in session, profile
+changes, saved study actions, class activity and admin audit actions; admin email
+covers new user registrations. Page views, local study interactions, live game
+messages and signed-out use are outside the recorded activity scope.
 
 ## Teacher activity notifications (#183)
 
-1. After the notification PRs are reviewed and merged, apply the admin activity
-   migration first, then `supabase/migrations/20261208000100_teacher_activity_notifications.sql`.
-   Run `supabase/tests/teacher-activity-notifications-check.sql` in the test database.
-2. Deploy the reviewed app and the shared email worker from the admin notification
-   rollout. To enable teacher email in the test environment, run:
+1. **Before deploying the code**, apply `supabase/migrations/20261207000100_admin_activity_email.sql`
+   first, then `supabase/migrations/20261208000100_teacher_activity_notifications.sql`
+   to the Supabase database. Run `supabase/tests/teacher-activity-notifications-check.sql`
+   (everything rolls back). The in-app teacher bell starts collecting immediately,
+   so deployed tabs can call `list_teacher_activity_inbox()` without errors.
+2. Deploy the reviewed app and configure the shared email worker from the admin
+   notification rollout above (updating `flashforge_admin_notifications_url` to
+   production when releasing to `main`). To enable teacher email alerts, run:
 
    ```sql
    update private.admin_activity_email_settings set teacher_email_enabled = true where singleton;
@@ -184,6 +218,5 @@ live game messages and signed-out use are outside the recorded activity scope.
    that the class teacher sees both in the bell and their verified email inbox.
    Verify another teacher sees neither event, and private practice creates no
    teacher alert. Confirm the class links open and the read state persists.
-4. Repeat the setup for production after the test passes. To pause teacher email,
-   set `teacher_email_enabled` to `false`. The in-app bell starts collecting
-   when the migration is applied.
+4. Record the production migration date in `supabase/README.md`. To pause teacher
+   email, set `teacher_email_enabled` to `false`. The in-app bell remains active.

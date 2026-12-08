@@ -95,14 +95,19 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | `GET /api/teacher/classes/[id]/assignments/[assignmentId]` | The class's teacher | The assignment's questions, hardest first: % of current students who got each wrong (latest attempt each) and the most-picked wrong choice (#59) |
 | `PATCH /api/teacher/classes/[id]/assignments/[assignmentId]` | The class's teacher | Change the due date: `{ dueAt \| null }` |
 | `DELETE /api/teacher/classes/[id]/assignments/[assignmentId]` | The class's teacher | Unassign; students lose access right away |
+| `GET /api/teacher/notifications` | Teacher | The caller's 100 most recent class activity alerts (student joins and completed class assignments/quizzes), with read timestamps (#183) |
+| `POST /api/teacher/notifications` | Teacher | Mark up to 100 of the caller's teacher alerts as read: `{ ids }` (#183) |
 | `POST /api/attempts` | Signed in, can open the set | Save a finished study session: `{ id, setId, assignmentId?, answers }` → 201 with the scored attempt, or 200 if that `id` was already saved (#57) |
 | `GET /api/attempts?setId=…` | Signed in | The caller's own 10 most recent attempts on that set, newest first |
-| `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches part of an email or name (#60) |
+| `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches an exact user UUID or part of an email or name (#60, #182) |
 | `PATCH /api/admin/users/[id]` | Admin | Change a role: `{ role }` → `{ from, role }`; 409 if it would remove the last admin (#60) |
 | `GET /api/admin/usage` | Admin | Generations for the last 14 quota days (per day and model), top users, the models in fallback order and the main model's daily quota (#62), and the daily limits (#63) |
 | `PUT /api/admin/limits` | Admin | Replace the daily limits `{ limits: { overall, anonymous, student, teacher, admin } }`. Each is a whole number 0–1000 or `null` for no limit. Older clients may omit `overall` to keep its current value (#63, #133). |
 | `GET /api/admin/sets?q=…` | Admin | Every set with owner, cards and number of classes it's assigned to, newest first; `q` matches a title or owner (#61) |
 | `DELETE /api/admin/sets/[id]` | Admin | Delete any set with its cards, assignments and saved results; logged → `{ deleted, assignments }` (#61) |
+| `GET /api/admin/notifications` | Admin | The caller's 100 most recent admin activity alerts, with read timestamps (#182) |
+| `POST /api/admin/notifications` | Admin | Mark up to 100 of the caller's admin alerts as read: `{ ids }` (#182) |
+| `POST /api/internal/admin-activity-email` | Supabase `pg_cron` (HMAC-signed) | Claim up to 20 pending admin registration and teacher class-activity emails and send them via Resend (#182, #183) |
 
 Errors are JSON `{ error }` with 400 (bad input), 401 (not signed in), 403 (wrong role),
 404 (not found, *or* someone else's class), 409 (conflict, e.g. a role already chosen or
@@ -117,8 +122,8 @@ Every page sits on **the desk** (desk redesign, phase 1, on `UI_changes`). The r
 
 - **Card box** (`components/desk/CardBox.tsx`), at the top left, holds the navigation that
   used to be the upload page's header links. Its front is the brass **FlashForge** button
-  (to `/`, a new study guide), the students' notification **bell** (#110, see "Student
-  notifications" below), **Play live** (`/play`, #26, for everyone; on the front
+  (to `/`, a new study guide), the role's notification **bell** (`NotificationBell.tsx` for
+  students, #110; `ActivityNotificationBell.tsx` for teachers, #183, and admins, #182), **Play live** (`/play`, #26, for everyone; on the front
   because a sixth tab wouldn't fit a phone) and a **full-screen** button
   (`components/desk/FullscreenToggle.tsx`, #126), which puts the whole page in full screen
   and back with the browser's Fullscreen API. Browsers without it (Safari on iPhone, for
@@ -989,6 +994,49 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   640 px it hangs from the bell, 384 px wide, and opens to the right, since the card box
   is at the left of the screen.
 
+### Teacher and admin activity notifications (#182, #183)
+
+- **In-app bell** (`components/desk/ActivityNotificationBell.tsx`, rendered by `CardBox.tsx`
+  for `teacher` and `admin` profiles): polls `/api/teacher/notifications` or
+  `/api/admin/notifications` (`lib/activity-inbox-route.ts`) on load, every 30 seconds while
+  the tab is visible, on window focus, and when opened. Read state is stored in Postgres per
+  recipient (`read_at`), so marking one or all alerts read syncs across browsers and devices.
+  Each recipient keeps their 100 most recent alerts.
+- **What admins receive (#182):** Postgres triggers (`private.capture_admin_activity()`) on
+  `auth.users` (registration and account deletion), `auth.sessions` (every new sign-in),
+  `profiles` (display-name edits), `guide_history`, `flashcard_sets`, `attempts`, `classes`,
+  `class_members`, `assignments`, `class_files` and `audit_log`, plus post-response
+  `scheduleAdminActivity()` calls in `lib/admin-activity-email.ts` (`Saved a study set`,
+  `Edited study cards`, `Chose an account role`, `Left a class`, `Removed a student from a
+  class`), call `public.queue_admin_activity()`. Alerts show the event, timestamp, and
+  `actor_id` (searchable on **Admin → Users** via `admin_list_users()`); deleting an account
+  cascades identifiable alerts away and records an unattributed `Deleted an account` alert.
+- **What teachers receive (#183):** triggers (`private.capture_teacher_activity()`) on
+  `class_members` and graded `attempts` record `Student joined your class`, `Student
+  completed an assignment`, and `Student completed a quiz` in `private.teacher_activity_inbox`
+  for the class's teacher (when `profiles.role = 'teacher'`). Private practice, learning
+  materials, and other teachers' classes produce nothing, and a composite foreign key to
+  `class_members` cascades a student's alerts and pending teacher emails away if they leave
+  or are removed.
+- **Email worker and Resend quota:** `private.admin_activity_email_settings` starts with
+  `enabled = false` and `teacher_email_enabled = false`. To stay well within Resend's
+  100-emails/day free limit (shared with student class-post emails), `queue_admin_activity()`
+  only queues admin emails for **new user registrations** (`New user registered`), leaving
+  sign-ins and other activity in the in-app bell; teacher emails cover class joins and
+  completed assignments/quizzes when `teacher_email_enabled` is turned on. A Supabase
+  `pg_cron` job calls `POST /api/internal/admin-activity-email` (authenticated with an
+  HMAC-SHA256 signature over the Unix timestamp using `ADMIN_NOTIFICATIONS_SECRET`) only
+  when due `pending` rows exist, and a daily `pg_cron` cleanup job prunes
+  `cron.job_run_details` and queue rows older than 7 days. `claim_activity_emails()`
+  re-verifies the recipient's current role, confirmed email, and SHA-256 email hash under a
+  2-minute lease (`FOR UPDATE SKIP LOCKED`), and `deliverActivityEmails()` sends via Resend
+  with a stable `Idempotency-Key` and retries transient failures for up to 23 hours.
+- **Deploy order:** apply `20261207000100_admin_activity_email.sql` and
+  `20261208000100_teacher_activity_notifications.sql` to the live Supabase database
+  **before** deploying the app, since open admin and teacher tabs call
+  `list_admin_activity_inbox()` and `list_teacher_activity_inbox()` immediately (see
+  [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md#admin-activity-notifications-182)).
+
 ### Study results (#57)
 
 - **Every finish on a saved set is saved** for signed-in users. `StudyViewer` reports what
@@ -1349,6 +1397,10 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `app_settings` | `key` (primary key), `value` (jsonb), `updated_at`, `updated_by` → `auth.users` (set null) | App-wide settings changed by admins; today just `generation_limits` (#63) |
 | `audit_log` | `id`, `actor_id` → `auth.users` (set null), `action` (`role_change` \| `set_delete`), `target_id`, `details` (jsonb), `created_at` | Admin actions (#60). `target_id` has no foreign key, so entries survive the target being deleted. Indexed on `created_at` |
 | `attempts` | `id` (made by the browser), `user_id` → `auth.users` (cascade), `set_id` → `flashcard_sets` (cascade), `assignment_id` → `assignments` (set null), `study_type`, `mode` (null, or `type` / `match` for flashcards, #66, #67), `score`, `total`, `answers` (jsonb), `completed_at` | One row per finished study session (#57). `total > 0` and `0 ≤ score ≤ total`. Indexed on (`user_id`, `set_id`, `completed_at`) and on `assignment_id` |
+| `private.admin_activity_inbox` | `id`, `actor_id` → `auth.users` (cascade), `recipient_id` → `profiles` (cascade), `action`, `occurred_at`, `read_at` | In-app admin activity alerts (#182), capped at 100 per admin. No browser grants; read/updated via service-role RPCs |
+| `private.teacher_activity_inbox` | `id`, `teacher_id` → `profiles` (cascade), `class_id`, `student_id` → `class_members` (cascade), `assignment_id` → `assignments` (cascade), `action`, `occurred_at`, `read_at` | In-app teacher alerts for class joins and completed assignments/quizzes (#183), capped at 100 per teacher. No browser grants |
+| `private.admin_activity_email_queue` | `id`, `actor_id` → `auth.users` (cascade), `recipient_id` → `profiles` (cascade), `recipient_email_hash`, `action`, `occurred_at`, `first_attempt_at`, `available_at`, `lease`, `status`, `teacher_notification_id` → `private.teacher_activity_inbox` (cascade) | Queued Resend deliveries for admin registration alerts (#182) and teacher class-activity alerts (#183); pruned after 7 days |
+| `private.admin_activity_email_settings` | `singleton` (primary key), `enabled`, `teacher_email_enabled` | Server/DB switches for queuing and claiming admin (#182) and teacher (#183) notification emails (both default `false`) |
 
 ## 4. Security model
 
@@ -1527,6 +1579,14 @@ to making a deck.
   attempt can't have a flashcard mode; explanations must be 1–300 characters; and
   `replace_set_cards()` keeps, changes and clears explanations and is still
   service-role only.
+- `supabase/tests/admin-activity-email-check.sql` (#182): demotes existing live admins inside
+  the rolled-back transaction, checks that all recorded events land in the admin bell (capped
+  at 100, per-admin read state) while only new user registrations queue admin emails, verifies
+  lease claims, retries, email-change invalidation, account-ID search, and account deletion
+  cleanup.
+- `supabase/tests/teacher-activity-notifications-check.sql` (#183): verifies class-join and
+  graded-attempt alerts in the teacher inbox and email queue, excludes private practice and
+  other teachers, removes alerts when a student leaves a class, and checks role/RPC privileges.
 - Every check file clears the simulated sign-in (`request.jwt.claims`) before acting as
   `anon`; otherwise `auth.uid()` would still be the previous user.
 - AI changes were checked with mocked `fetch` (retries, fallbacks, validation) and a few
