@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **ActivityNotificationBell popover clipping (#197).** Aligned the admin and teacher
+  notification bell popover to open to the right (`sm:left-0` and `sm:top-[calc(100%+10px)]`,
+  matching `NotificationBell`) with `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport
+  clamping so the panel stays inside the viewport across mobile, tablet, and desktop widths.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader
