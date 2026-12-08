@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **MatchBoard mobile term slips and grading labels (#206).** Added vertical padding
+  (`py-2`), `min-w-0`, and `[overflow-wrap:anywhere]` to mobile term slips so long
+  words wrap cleanly in the 2-column grid, and added `Right`/`Wrong` status to
+  submitted term slips' `aria-label`.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader
