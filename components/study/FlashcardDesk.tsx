@@ -65,6 +65,17 @@ export interface FlashcardDeskProps {
 // Flip and sort the card by clicking a pile or with ← and →, type the term on
 // the card, or match a round of up to five. At the end, the Missed it pile
 // deals its cards again for practice.
+// Keeps completed and active Match rounds frozen while new cards stream in,
+// partitioning only the cards after the locked boundary.
+function extendMatchRounds(prev: [number, number][], pos: number, total: number, lockActive: boolean): [number, number][] {
+  if (!lockActive) return matchRounds(total);
+  const active = prev.find(([start]) => start === pos);
+  const lockedEnd = active ? active[1] : pos;
+  const kept = prev.filter(([, end]) => end <= lockedEnd);
+  const tail = matchRounds(Math.max(0, total - lockedEnd)).map(([a, b]): [number, number] => [lockedEnd + a, lockedEnd + b]);
+  return [...kept, ...tail];
+}
+
 export default function FlashcardDesk({
   title,
   cards,
@@ -82,6 +93,7 @@ export default function FlashcardDesk({
   const count = cards.length;
   const [mode, setMode] = useState<FlashcardMode>('flip');
   const [deck, setDeck] = useState<DeckState>(() => freshDeck(count));
+  const [rounds, setRounds] = useState<[number, number][]>(() => matchRounds(count));
   // Cards can arrive while the student is already studying (the AI is still writing
   // the deck): each new one goes to the back of the deck, so the session just gets
   // longer. Done during render, so the new card is never drawn without its place.
@@ -89,6 +101,7 @@ export default function FlashcardDesk({
   if (count > seen) {
     setSeen(count);
     setDeck((d) => ({ ...d, order: [...d.order, ...Array.from({ length: count - seen }, (_, k) => seen + k)] }));
+    setRounds((prev) => extendMatchRounds(prev, deck.pos, count, mode === 'match'));
   }
   // Answers from the current pass, for review and for scoring the first pass.
   const [answers, setAnswers] = useState<Record<number, CardAnswer>>({});
@@ -133,7 +146,6 @@ export default function FlashcardDesk({
   const interaction: Interaction = mode === 'type' ? 'typed' : mode === 'match' ? 'match' : 'flip';
   const studyMode: StudyMode | null = mode === 'flip' ? null : mode;
   const finished = deck.pos >= deck.order.length;
-  const rounds = matchRounds(deck.order.length);
   const roundIndex = mode === 'match' && !finished ? rounds.findIndex(([start]) => start === deck.pos) : -1;
   const round = roundIndex >= 0 ? deck.order.slice(rounds[roundIndex][0], rounds[roundIndex][1]) : [];
   const reviewing = allowBack && reviewPos !== null;
@@ -180,13 +192,24 @@ export default function FlashcardDesk({
     later(() => setFlying((f) => (f === i ? null : f)), 700);
   };
 
-  const report = (final: Record<number, CardAnswer>) =>
+  const reportedRef = useRef(false);
+  const report = (final: Record<number, CardAnswer>) => {
+    reportedRef.current = true;
     onComplete?.({
       ...(studyMode ? { mode: studyMode } : {}),
       answers: cards.map((c, i) => reportAnswer(interaction, c, final[i])),
       correct: cards.filter((c, i) => isCorrect(interaction, c, final[i])).length,
       total: count,
     });
+  };
+
+  useEffect(() => {
+    if (finished && !deck.practice && !reportedRef.current && count > 0 && (expected === undefined || count >= expected)) {
+      report(answers);
+    }
+    // Report once if streaming ends after the student already finished all arrived cards.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, expected, count]);
 
   // Puts cards on their piles and moves on. The first time through, what was
   // done with them counts, and the last card reports the run (#57).
@@ -203,7 +226,9 @@ export default function FlashcardDesk({
     setDraft('');
     const nextAnswers = { ...answers, ...Object.fromEntries(results.map((r) => [r.index, r.answer])) };
     setAnswers(nextAnswers);
-    if (!deck.practice && nextPos >= deck.order.length) report(nextAnswers);
+    if (!deck.practice && !reportedRef.current && nextPos >= deck.order.length && (expected === undefined || count >= expected)) {
+      report(nextAnswers);
+    }
   };
 
   const flip = () => {
@@ -234,6 +259,7 @@ export default function FlashcardDesk({
     if (!finished || missedList.length === 0) return;
     setViewingPile(null);
     setDeck({ order: missedList, pos: 0, pile: Object.fromEntries(gotList.map((i) => [i, 'got' as const])), landed: gotList, practice: true });
+    setRounds(matchRounds(missedList.length));
     setAnswers({});
     setFlipped(false);
     setBackSeen(false);
@@ -292,8 +318,10 @@ export default function FlashcardDesk({
   };
 
   const restart = () => {
+    reportedRef.current = false;
     setViewingPile(null);
     setDeck(freshDeck(count));
+    setRounds(matchRounds(count));
     setAnswers({});
     setReviewPos(null);
     setReviewFlipped(false);
@@ -594,7 +622,7 @@ export default function FlashcardDesk({
       <h2 id={doneId} className="mt-2 text-4xl tabular-nums">
         {got} / {count}
       </h2>
-      <p className="mt-1 text-muted">{deck.practice || mode === 'flip' ? 'in Got it' : `${Math.round((got / count) * 100)}% correct`}</p>
+      <p className="mt-1 text-muted">{deck.practice || mode === 'flip' ? 'in Got it' : `${count > 0 ? Math.round((got / count) * 100) : 0}% correct`}</p>
       {!deck.practice && typos > 0 && <p className="text-sm text-muted">{typos} with a small typo</p>}
       <p className="mt-3 text-[15px] text-ink/80">
         {missed > 0
