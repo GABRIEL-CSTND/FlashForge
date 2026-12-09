@@ -360,6 +360,27 @@ button.desk-spot:not(:disabled) {
   background-color: rgb(201 164 92 / 0.2);
 }
 
+/* Keep the slip menu scrollport subtle against the paper stack when a short
+   viewport requires vertical scrolling. */
+.slip-menu {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(107 98 85 / 0.35) transparent;
+}
+.slip-menu::-webkit-scrollbar {
+  width: 6px;
+  height: 0;
+}
+.slip-menu::-webkit-scrollbar-track {
+  background: transparent;
+}
+.slip-menu::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  background-color: rgb(107 98 85 / 0.35);
+}
+.slip-menu::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(107 98 85 / 0.55);
+}
+
 /* The notes sheet while a file is dragged over it or the textarea has keyboard focus. */
 .notes-sheet.is-dragging,
 .notes-sheet:has(#notes-sheet:focus-visible) {
