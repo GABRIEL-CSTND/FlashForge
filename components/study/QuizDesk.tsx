@@ -233,12 +233,23 @@ export default function QuizDesk({
     later(() => setFlying((f) => (f === s ? null : f)), 700);
   };
 
-  const report = (final: Record<number, CardAnswer>) =>
+  const reportedRef = useRef(false);
+  const report = (final: Record<number, CardAnswer>) => {
+    reportedRef.current = true;
     onComplete?.({
       answers: cards.map((c, i) => reportAnswer(interactionFor(c), c, final[i])),
       correct: cards.filter((c, i) => isCorrect(interactionFor(c), c, final[i])).length,
       total,
     });
+  };
+
+  useEffect(() => {
+    if (finished && !deck.practice && !reportedRef.current && total > 0 && (expected === undefined || cards.length >= expected)) {
+      report(answers);
+    }
+    // Report once if streaming ends after the student already finished all arrived questions.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, expected, cards.length, total]);
 
   const pick = (option: string) => {
     if (!card || answer || reviewing || interaction !== 'choice') return;
@@ -283,7 +294,9 @@ export default function QuizDesk({
     setDraft('');
     const nextAnswers = { ...answers, [sheet.index]: answer };
     setAnswers(nextAnswers);
-    if (!deck.practice && nextPos >= deck.order.length) report(nextAnswers);
+    if (!deck.practice && !reportedRef.current && nextPos >= deck.order.length && (expected === undefined || cards.length >= expected)) {
+      report(nextAnswers);
+    }
   };
 
   // The Wrong pile, dealt again: those questions go back into the deck and the
@@ -299,6 +312,7 @@ export default function QuizDesk({
   };
 
   const startOver = () => {
+    reportedRef.current = false;
     movedOn.current = true;
     setDeck(freshDeck(sheets.length));
     setAnswers({});
@@ -481,7 +495,7 @@ export default function QuizDesk({
       <h2 id={doneId} className="mt-2 text-4xl tabular-nums">
         {right} / {total}
       </h2>
-      <p className="mt-1 text-muted">{deck.practice ? 'on the Right pile' : `${Math.round((right / total) * 100)}% correct`}</p>
+      <p className="mt-1 text-muted">{deck.practice ? 'on the Right pile' : `${total > 0 ? Math.round((right / total) * 100) : 0}% correct`}</p>
       {partScores.length > 0 && (
         <ul aria-label="Score by part" className="mt-3 border-t border-ink/15">
           {partScores.map((p) => (

@@ -27,6 +27,11 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Study desk streaming & empty-deck percentage (#204).** Preserved active and
+  completed Match round boundaries when new cards stream in so pairings are never wiped
+  and the desk never soft-locks, prevented `onComplete` from firing before all
+  `expected` cards arrive in `FlashcardDesk` and `QuizDesk`, and guarded empty-deck
+  percentages against `NaN% correct`.
 - **Upgraded Next.js to 16.5.1 (#194):** upgraded `next` and `eslint-config-next` from
   16.4.6 to 16.5.1 so Chrome's hidden-document `ViewTransition` skip reason is treated as
   an expected skip instead of triggering a global recoverable error (React #38034), while
