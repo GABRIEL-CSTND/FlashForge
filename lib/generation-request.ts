@@ -10,7 +10,7 @@ export function createGenerationRequest() {
   let tokenHeaders: Record<string, string> = {};
   let ownerId: string | undefined;
   let submitted = false;
-  type Outcome = 'prevented' | 'committed' | 'finished';
+  type Outcome = 'prevented' | 'committed' | 'finished' | 'finished-in-history';
   let cancelling: Promise<Outcome> | undefined;
 
   const command = async (action: 'register' | 'cancel', keepalive = false) => {
@@ -80,8 +80,8 @@ export function createGenerationRequest() {
 
       // The control request has its own signal and can survive local upload abort.
       // Retrying an uncertain response reads the same terminal database state.
-      cancelling ??= command('cancel', keepalive).then(({ status, dispatch }): Outcome => {
-        if (status === 'finished') return 'finished';
+      cancelling ??= command('cancel', keepalive).then(({ status, dispatch, inHistory }): Outcome => {
+        if (status === 'finished') return inHistory === true ? 'finished-in-history' : 'finished';
         if (status === 'cancelled' && (dispatch === 'committed' || dispatch === 'prevented')) return dispatch;
         throw new Error('Cancellation did not finish.');
       }).catch((err) => {

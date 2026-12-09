@@ -108,7 +108,6 @@ export async function recordGeneration(
       duration_ms: Math.max(0, Math.round(log.durationMs)),
       success: log.success,
       error_kind: log.errorKind,
-      requests: log.requests,
     };
     if (state.reservedId !== null) {
       const { error } = await client.from('generation_logs').update(outcome).eq('id', state.reservedId);
@@ -118,6 +117,7 @@ export async function recordGeneration(
     const caller = state.caller ?? (await identifyCaller(req, client));
     const { error } = await client.from('generation_logs').insert({
       ...outcome,
+      requests: log.requests,
       user_id: caller.userId,
       role: caller.role,
       ip_hash: caller.ipHash,

@@ -1,5 +1,5 @@
 import { after, NextRequest, NextResponse } from 'next/server';
-import { generateStudyItems, GeminiError, type Attachment } from '@/lib/gemini';
+import { generateStudyItems, GeminiError, MODEL_IDS, type Attachment } from '@/lib/gemini';
 import { isStudyType, parseDifficulty, parseQuestionCount } from '@/lib/study-types';
 import {
   FILE_TYPES,
@@ -26,7 +26,7 @@ import {
   type GenerationSlot,
   type GenerationState,
 } from '@/lib/generation-logs';
-import { limitMessage } from '@/lib/generation-limits';
+import { limitMessage, ProviderBudgetReached } from '@/lib/generation-limits';
 import {
   encodeEvent,
   PROGRESS_MIME,
@@ -35,7 +35,7 @@ import {
   type StepEvent,
 } from '@/lib/generation-progress';
 import { addToHistory, historySourceFile } from '@/lib/history';
-import { advanceRun, reserveDispatch, ProviderBudgetReached, RUN_HEADER } from '@/lib/generation-runs';
+import { advanceRun, reserveDispatch, RUN_HEADER } from '@/lib/generation-runs';
 import { isUuid } from '@/lib/ids';
 import { reportHandledServerError } from '@/lib/report-server-error';
 
@@ -46,25 +46,17 @@ export const maxDuration = 150;
 // `units` says how the text splits into PDF pages or text lines, so a card can say
 // where its quote is (lib/source-quotes.ts). Word and PowerPoint files have no
 // pages or lines to point at, so they get none.
-async function extractText(file: File, signal: AbortSignal): Promise<{ text: string; units?: SourceUnits }> {
+async function extractText(file: File): Promise<{ text: string; units?: SourceUnits }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
-  signal.throwIfAborted();
   switch (fileKind(file.name, file.type)) {
     case 'pdf': {
       const { extractText: extractPdfText, getDocumentProxy } = await import('unpdf');
-      signal.throwIfAborted();
       const pdf = await getDocumentProxy(bytes);
-      let closing: Promise<void> | undefined;
-      const destroy = () => (closing ??= pdf.loadingTask.destroy().catch(() => {}));
-      const abort = () => { void destroy(); };
-      signal.addEventListener('abort', abort, { once: true });
       try {
-        signal.throwIfAborted();
         const { text: pages } = await extractPdfText(pdf, { mergePages: false });
         return pageUnits(pages);
       } finally {
-        signal.removeEventListener('abort', abort);
-        await destroy();
+        await pdf.loadingTask.destroy().catch(() => {});
       }
     }
     // Word and PowerPoint (#71).
@@ -86,7 +78,6 @@ async function generate(
   report: (event: StepEvent | CardsEvent) => void = () => {},
   // Send the first cards as they are written (only when progress is on).
   preview = false,
-  signal = req.signal,
 ): Promise<NextResponse> {
   const runId = req.headers.get(RUN_HEADER);
   if (runId !== null && !isUuid(runId)) {
@@ -117,15 +108,11 @@ async function generate(
     await finished;
     if (!runId) {
       await recordGeneration(req, state, log);
-    } else if (state.caller && runStarted && !published) {
+    } else if (state.caller && runStarted && !published && log.errorKind !== 'cancelled') {
       try {
-        if (signal.aborted || log.errorKind === 'cancelled') {
-          await advanceRun(runId, state.caller, 'cancel');
-        } else {
-          await advanceRun(runId, state.caller, 'finish', { p_result: {
-            success: false, error_kind: log.errorKind, duration_ms: log.durationMs,
-          } });
-        }
+        await advanceRun(runId, state.caller, 'finish', { p_result: {
+          success: false, error_kind: log.errorKind, duration_ms: log.durationMs,
+        } });
       } catch (err) {
         await reportHandledServerError('generation', err);
       }
@@ -136,9 +123,7 @@ async function generate(
     { success: false, errorKind: 'cancelled' });
 
   try {
-    signal.throwIfAborted();
     const formData = await req.formData();
-    signal.throwIfAborted();
     const file = formData.get('file') as File | null;
     // Pasted notes (#70) come instead of a file. Forms send each line break as
     // CR LF; count it as one character, like the upload page does.
@@ -160,7 +145,6 @@ async function generate(
     // Reserve a slot under both daily limits before any AI request.
     state.caller = await identifyCaller(req);
     const caller = state.caller;
-    signal.throwIfAborted();
     try {
       let slot: GenerationSlot;
       if (runId) {
@@ -201,8 +185,6 @@ async function generate(
         { success: false, errorKind: 'server_error' }
       );
     }
-
-    signal.throwIfAborted();
     report({ type: 'step', step: 'reading' });
     let text: string;
     let title: string;
@@ -227,7 +209,7 @@ async function generate(
     } else if (typeof link === 'string') {
       // Fetched only after the daily limit check above, with the protections in lib/web-page.ts.
       try {
-        const page = await fetchWebPage(link, { signal });
+        const page = await fetchWebPage(link);
         text = page.text;
         title = page.title ? titleFromText(page.title) : new URL(page.url).hostname;
         sourceFilename = page.url;
@@ -253,7 +235,7 @@ async function generate(
         return done(NextResponse.json({ error: problem }, { status: 422 }), { success: false, errorKind: 'unreadable' });
       }
       try {
-        const article = await findTopic(topic.trim(), signal);
+        const article = await findTopic(topic.trim());
         text = article.text;
         title = article.title;
         sourceFilename = article.url;
@@ -297,7 +279,7 @@ async function generate(
           attachment = { mimeType: FILE_TYPES[kind].mime, data: Buffer.from(await file.arrayBuffer()).toString('base64') };
           text = '';
         } else {
-          ({ text, units } = await extractText(file, signal));
+          ({ text, units } = await extractText(file));
           // A scanned PDF (#73) is pictures of pages with little or no text in
           // it, so the AI reads the PDF itself.
           if (kind === 'pdf' && text.replace(/\s+/g, '').length < SCANNED_PDF_TEXT_CHARS) {
@@ -307,7 +289,6 @@ async function generate(
           }
         }
       } catch (err) {
-        signal.throwIfAborted();
         console.error('[generate] text extraction failed:', err);
         return done(
           NextResponse.json(
@@ -327,19 +308,15 @@ async function generate(
         { success: false, errorKind: 'unreadable' }
       );
     }
-
-    signal.throwIfAborted();
     report({ type: 'step', step: 'writing' });
     // Every request after the first is a retry or a switch to the next model.
     let attempts = 0;
-    let firstModel = '';
     const { items, model } = await generateStudyItems(text, studyType, {
       count,
       attachment,
       difficulty,
       focus,
       units,
-      signal,
       beforeRequest: (model) => reserveDispatch(runId, caller, state.reservedId!, model),
       onCards: preview
         ? (cards) =>
@@ -355,19 +332,19 @@ async function generate(
       onRequest: (m) => {
         log.requests[m] = (log.requests[m] ?? 0) + 1;
         attempts += 1;
-        if (attempts === 1) firstModel = m;
-        else report({ type: 'step', step: 'writing', attempt: attempts, backup: m !== firstModel });
+        if (attempts > 1 || m !== MODEL_IDS[0]) {
+          report({ type: 'step', step: 'writing', attempt: attempts, backup: m !== MODEL_IDS[0] });
+        }
       },
     });
 
     // A signed-in user keeps every guide they make in History, saved or not.
-    signal.throwIfAborted();
     let historyId: string | null = null;
+    let storageNotice: 'history' | 'source' | undefined;
     if (runId) {
       const sourcePayload = caller.userId && sourceFile
         ? await historySourceFile(sourceFile).catch(() => null)
         : null;
-      signal.throwIfAborted();
       const result = await advanceRun(runId, caller, 'finish', { p_result: {
         success: true, title, study_type: studyType, source_filename: sourceFilename, source_credit: source,
         items, source_file: sourcePayload, model, duration_ms: Date.now() - startedAt,
@@ -375,6 +352,14 @@ async function generate(
       if (result.status !== 'finished') return cancelled();
       published = true;
       historyId = result.history_id;
+      if (result.history_error) {
+        storageNotice = 'history';
+        const error = new Error('Could not keep the generated guide in History (' + result.history_error + ')');
+        console.error('[generate]', error.message);
+        await reportHandledServerError('generation', error);
+      } else if (result.source_omitted) {
+        storageNotice = 'source';
+      }
     } else if (caller.userId) {
       historyId = await addToHistory(caller.userId, { title, studyType, sourceFilename, source, items, sourceFile });
     }
@@ -391,11 +376,12 @@ async function generate(
         model,
         // The guide's entry in History; null when signed out, or if it couldn't be kept.
         historyId,
+        ...(storageNotice ? { storageNotice } : {}),
       }),
       { success: true, errorKind: null, model }
     );
   } catch (err) {
-    if (signal.aborted || (err instanceof Error && err.name === 'AbortError')) return cancelled();
+    if (err instanceof Error && err.name === 'AbortError') return cancelled();
     if (err instanceof ProviderBudgetReached) {
       return done(NextResponse.json({ error: err.message, limit: err.limit, resetsAt: err.resetsAt }, { status: 429 }),
         { success: false, errorKind: 'limit' });
@@ -433,8 +419,6 @@ async function generate(
 export async function POST(req: NextRequest) {
   if (!req.headers.get('accept')?.includes(PROGRESS_MIME)) return generate(req);
 
-  const disconnected = new AbortController();
-  const signal = AbortSignal.any([req.signal, disconnected.signal]);
   const encoder = new TextEncoder();
   let controller!: ReadableStreamDefaultController<Uint8Array>;
   let open = true;
@@ -444,7 +428,8 @@ export async function POST(req: NextRequest) {
     },
     cancel() {
       open = false;
-      disconnected.abort();
+      // Closing the response consumer leaves the generation running. The
+      // owned run is only cancelled by the explicit control request.
     },
   });
   const send = (event: ProgressEvent) => {
@@ -458,7 +443,7 @@ export async function POST(req: NextRequest) {
 
   // generate() runs up to its first await right here, inside the request, which is
   // where after() (the usage log) has to be called.
-  generate(req, send, true, signal)
+  generate(req, send, true)
     .then(async (res) => send({ type: 'result', status: res.status, body: await res.json().catch(() => ({})) }))
     .catch(async (err) => {
       await reportHandledServerError('generation', err);

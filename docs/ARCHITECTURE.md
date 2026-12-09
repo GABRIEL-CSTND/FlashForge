@@ -526,14 +526,29 @@ new ones included, gets it without doing anything):
    studying**, `StudyViewer`, both on the **same URL** (`/`), so *Exit* on either clears the
    result instead of navigating (it asks first if the guide isn't saved and isn't in
    History either).
-4. **Usage log** (#62): every request to `/api/generate`, successful or not, gets a row in
-   `generation_logs`. The row is reserved by the limit check and filled in with Next's
-   `after()`, after the response has been sent, so logging never slows the user down.
-   It also waits for the generation itself to finish: with progress on, the response can
-   end first (the student closes the page) while the AI is still working, and the row
-   must still get the real outcome, or an abandoned request would be saved as a failure
-   that doesn't count toward the daily limit. The upload page sends the user's token when signed
-   in, so the log knows who generated it. See "Admin: AI usage" below.
+4. **Generation lifecycle (#188).** The browser registers an owned run through
+   `POST /api/generate/run` (`app/api/generate/run/route.ts`). `/api/generate` starts it and
+   reserves its guide log. Each actual provider attempt claims a durable slot just
+   before dispatch. The run row lock orders claims, explicit cancellation, and
+   publication. If cancellation wins, later claims and History writes are refused.
+   An attempt whose slot was already committed can still run and retains its charge.
+   If publication wins, cancellation preserves the completed guide.
+   - **Browser controls.** `lib/generation-request.ts` manages the run and a bounded
+     same-owner refresh if cancellation credentials expire. `components/make/useGenerationLeave.tsx`
+     and the shared accessible `components/ModalDialog.tsx` offer Stay or Cancel
+     generation and leave. `components/make/GenerationOutcome.tsx` reports the result
+     on the destination page. Browser close or reload sends a best-effort cancellation.
+   - **Unexpected disconnect.** A closed response stream stops writing progress.
+     Generation continues within the server's execution budget, and a signed-in user
+     can recover a completed result through History. Guests still incur usage and have
+     no History. The Node function keeps its existing 150-second limit. Hosted execution
+     can end early, so recovery after a real hosted disconnect must be verified.
+   - **Usage log and result.** `lib/generation-runs.ts` wraps the service-role lifecycle
+     RPCs. `generation_logs` tracks guide outcomes, and Next's `after()` waits for the
+     operation to finish even if the stream closes. Result publication keeps the History
+     row and tries the source separately. If the file would exceed the 25 MiB per-user
+     or 150 MiB global budget, the guide is returned and can still be saved. A refused
+     History insert is reported with a save option. Other database failures remain errors.
 5. **Save** (optional, requires sign-in): `POST /api/save-set` verifies the user's token,
    checks the study type and every card with the card editor's rules (`validateCards()`,
    400 otherwise, #68) and inserts the set and cards with the **service-role** key. If the
@@ -557,7 +572,19 @@ new ones included, gets it without doing anything):
 | 3 | `gemma-4-26b-a4b-it` | 1 | 40s, +1.5s per question over 10 | Last resort: slow (~26–33s for 10) and sometimes fails |
 
 - The base generation budget is **75 seconds**. Each question above 30 adds 2.5 seconds to the total budget and 1.5 seconds to each model timeout. A timeout on a deck above 30 sends the request to the next model.
-- **429 (quota used up)** skips straight to the next model.
+- **Provider quota.** The canonical outbound model ID keys the durable ledger, including
+  retries, fallback, failures and uncertain sends. The main model defaults to 20 requests
+  per Pacific day through the service-only `provider_request_limits` setting. An Admin's
+  `overall` guide limit can lower the main-model cap. The existing per-person and overall
+  guide limits still decide whether the operation can start. Flash-Lite and Gemma have
+  separate counters and optional limits. Their defaults defer to provider limits. A database
+  lock orders concurrent reservations, and a unique model/day slot backs the enforcement.
+  The ledger survives restarts and applies to both managed and legacy callers.
+- **Fallback.** A model-specific local refusal or provider HTTP 429 advances to the next
+  model. Accounting failures stop dispatch. The main-only migration hold applies for the
+  current Pacific day when older activity might overlap cutover. Reset uses
+  `America/Los_Angeles`, including daylight saving. Other callers on the same Gemini
+  project need coordinated accounting. [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
 - **503/5xx, standard deck timeouts, network errors, and empty or invalid output** are retried with
   exponential backoff plus jitter.
 - **Other 4xx errors** (bad request, bad key) fail immediately.

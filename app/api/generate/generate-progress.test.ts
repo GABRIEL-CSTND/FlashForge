@@ -12,9 +12,22 @@ vi.mock('@/lib/gemini', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/gemini')>();
   return {
     ...actual,
-    generateStudyItems: vi.fn((_text: string, _type: string, opts: { onRequest: (m: string) => void }) =>
-      gemini.run!(opts.onRequest)
-    ),
+    generateStudyItems: vi.fn(async (_text: string, _type: string, opts: {
+      beforeRequest: (model: string) => Promise<void>;
+      onRequest: (model: string) => void;
+    }) => {
+      let dispatched = Promise.resolve();
+      try {
+        return await gemini.run!(model => {
+          dispatched = dispatched.then(async () => {
+            await opts.beforeRequest(model);
+            opts.onRequest(model);
+          });
+        });
+      } finally {
+        await dispatched;
+      }
+    }),
   };
 });
 const fake = vi.hoisted(() => ({ current: null as null | ReturnType<typeof import('@/test-utils/fake-supabase').createFakeSupabase> }));
@@ -46,6 +59,13 @@ beforeEach(() => {
     tables: { profiles: { unique: [['id']] }, generation_logs: { unique: [['id']] } },
     users: { sam: STUDENT },
     rpc: {
+      reserve_legacy_provider_attempt: (args, db) => {
+        const log = db.rows.generation_logs.find(row => row.id === args.p_log_id)!;
+        const requests = log.requests as Record<string, number>;
+        const model = String(args.p_model);
+        requests[model] = (requests[model] ?? 0) + 1;
+        return { status: 'claimed', resets_at: new Date(Date.now() + 86_400_000).toISOString() };
+      },
       start_generation: (args, db) => {
         const id = db.rows.generation_logs.length + 1;
         const row = { id, user_id: args.p_user_id, role: args.p_role, study_type: args.p_study_type };
@@ -161,7 +181,7 @@ describe('/api/generate progress', () => {
     ]);
   });
 
-  it('accounts for a dispatched provider request and skips History when the browser leaves', async () => {
+  it('accounts for a dispatched request and keeps History when the connection drops', async () => {
     let release!: () => void;
     const aiWorking = new Promise<void>((resolve) => (release = resolve));
     gemini.run = async (onRequest) => {
@@ -171,22 +191,21 @@ describe('/api/generate progress', () => {
     };
     const res = await request(LONG_TEXT, { accept: PROGRESS_MIME, authorization: 'Bearer sam' });
     const reader = res.body!.getReader();
-    // Read up to the "writing" step, then leave, like closing the page.
+    // Read up to the writing step, then drop the transport without a cancel command.
     let received = '';
     while (!received.includes('"writing"')) received += new TextDecoder().decode((await reader.read()).value);
     await reader.cancel();
 
     // The response is over, so the usage log starts now, while the AI is still working.
     const logging = Promise.all(pending.callbacks.map((fn) => fn()));
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fake.current!.db.rows.generation_logs).toEqual([expect.objectContaining({ success: null })]);
 
     release();
     await logging;
     expect(fake.current!.db.rows.generation_logs).toEqual([
-      expect.objectContaining({ user_id: STUDENT.id, success: false, error_kind: 'cancelled', requests: { [FIRST]: 1 } }),
+      expect.objectContaining({ user_id: STUDENT.id, success: true, error_kind: null, requests: { [FIRST]: 1 } }),
     ]);
-    expect(fake.current!.db.rows.guide_history ?? []).toEqual([]);
+    expect(fake.current!.db.rows.guide_history).toEqual([expect.objectContaining({ user_id: STUDENT.id, items: ITEMS })]);
   });
 
   it('answers with plain JSON, exactly as before, when progress is not asked for', async () => {

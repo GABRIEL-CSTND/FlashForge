@@ -27,6 +27,9 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Assignment dialog focus (#186).** Keyboard focus stays in the dialog and returns to its opener. Older Safari uses a visibility fallback.
+- **Generator cancellation (#188).** Leaving intentionally can cancel an unfinished guide. A network interruption can still finish into History for signed-in users. Provider attempts use separate model budgets, and a full source store no longer discards a completed guide.
+
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader

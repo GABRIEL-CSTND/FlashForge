@@ -1,46 +1,75 @@
--- Apply after the run lifecycle migration, with older generator instances drained.
+-- Apply after the lifecycle migration, with older generators drained.
 begin;
+
+-- The provider limits are separate from the admin guide limits. Operators can
+-- configure verified plan limits without a migration or changing model IDs.
+insert into public.app_settings(key, value)
+values ('provider_request_limits', '{"gemini-3.5-flash":20,"gemini-3.5-flash-lite":null,"gemma-4-26b-a4b-it":null}')
+on conflict (key) do nothing;
 
 create table private.provider_attempts (
   id uuid primary key,
   quota_day date not null,
-  slot smallint not null check (slot between 1 and 20),
-  log_id bigint,
   model text not null,
-  unique (quota_day, slot)
+  slot integer not null check (slot > 0),
+  log_id bigint not null,
+  unique (quota_day, model, slot)
 );
 create index on private.provider_attempts (log_id);
 alter table private.provider_attempts enable row level security;
 revoke all on private.provider_attempts from public, anon, authenticated, service_role;
 
--- Older logs cannot prove when each retry crossed the provider boundary.
--- Close the cutover day if historical activity could overlap it.
-insert into private.provider_attempts (id, quota_day, slot, model)
-select gen_random_uuid(), (now() at time zone 'America/Los_Angeles')::date, slot, 'cutover hold'
-from generate_series(1,20) as slots(slot)
+create table private.provider_cutover_holds (
+  quota_day date primary key
+);
+alter table private.provider_cutover_holds enable row level security;
+revoke all on private.provider_cutover_holds from public, anon, authenticated, service_role;
+
+-- Old logs cannot establish which attempts crossed midnight. Hold the main
+-- model if usage may overlap cutover, without inventing any attempt records.
+insert into private.provider_cutover_holds (quota_day)
+select (clock_timestamp() at time zone 'America/Los_Angeles')::date
 where exists (select from public.generation_logs
-  where created_at >= private.quota_window_start(1) - interval '10 minutes');
+  where created_at >= private.quota_window_start(1) - interval '10 minutes'
+    and (success is null or requests <> '{}'::jsonb or success));
 
 create function private.reserve_provider_attempt(p_log_id bigint, p_model text, p_attempt_id uuid)
 returns jsonb language plpgsql set search_path = '' as $$
 declare
-  v_settings jsonb;
+  v_guide_limits jsonb;
+  v_provider_limits jsonb;
   v_limit int;
   v_slot int;
   v_day date;
   v_end timestamptz;
 begin
-  -- One shared settings row serializes every worker, model, retry and fallback.
-  select value into strict v_settings from public.app_settings where key = 'generation_limits' for update;
-  v_limit := least(20, coalesce((v_settings->>'overall')::int, 20));
+  if p_model is null or p_model not in ('gemini-3.5-flash','gemini-3.5-flash-lite','gemma-4-26b-a4b-it') then
+    raise exception 'Unknown provider model';
+  end if;
+
+  -- A single row lock orders workers and the existing admin limits writer.
+  select value into strict v_guide_limits from public.app_settings where key = 'generation_limits' for update;
+  select value into strict v_provider_limits from public.app_settings where key = 'provider_request_limits' for share;
+  if not (v_provider_limits ? p_model) then raise exception 'Missing provider model setting'; end if;
+  v_limit := (v_provider_limits ->> p_model)::int;
   v_day := (clock_timestamp() at time zone 'America/Los_Angeles')::date;
   v_end := (v_day + 1)::timestamp at time zone 'America/Los_Angeles';
-  select coalesce(max(slot), 0) + 1 into v_slot from private.provider_attempts where quota_day = v_day;
-  if v_slot > v_limit then
+
+  if p_model = 'gemini-3.5-flash' then
+    if v_limit is null then raise exception 'Missing main provider limit'; end if;
+    v_limit := least(v_limit,(v_guide_limits ->> 'overall')::int);
+    if exists (select from private.provider_cutover_holds where quota_day = v_day) then
+      return jsonb_build_object('status','limited','limit',v_limit,'resets_at',v_end);
+    end if;
+  end if;
+  if v_limit < 0 then raise exception 'Invalid provider model limit'; end if;
+  select coalesce(max(slot), 0) + 1 into v_slot
+    from private.provider_attempts where quota_day = v_day and model = p_model;
+  if v_limit is not null and v_slot > v_limit then
     return jsonb_build_object('status','limited','limit',v_limit,'resets_at',v_end);
   end if;
-  insert into private.provider_attempts (id,quota_day,slot,log_id,model)
-    values (p_attempt_id,v_day,v_slot,p_log_id,p_model) on conflict (id) do nothing;
+  insert into private.provider_attempts (id,quota_day,model,slot,log_id)
+    values (p_attempt_id,v_day,p_model,v_slot,p_log_id) on conflict (id) do nothing;
   if not found then return jsonb_build_object('status','duplicate'); end if;
   return jsonb_build_object('status','claimed','resets_at',v_end);
 end;
@@ -50,12 +79,21 @@ revoke all on function private.reserve_provider_attempt(bigint,text,uuid) from p
 -- Older clients omit the run header. They still reserve once per HTTP attempt.
 create function public.reserve_legacy_provider_attempt(p_log_id bigint, p_model text, p_attempt_id uuid)
 returns jsonb language plpgsql security definer set search_path = '' as $$
+declare
+  v_slot jsonb;
 begin
   perform 1 from public.generation_logs where id = p_log_id and success is null for update;
   if not found or exists (select from private.generation_runs where log_id = p_log_id) then
     return jsonb_build_object('status','missing');
   end if;
-  return private.reserve_provider_attempt(p_log_id,p_model,p_attempt_id);
+  v_slot := private.reserve_provider_attempt(p_log_id,p_model,p_attempt_id);
+  if v_slot ->> 'status' = 'claimed' then
+    update public.generation_logs
+      set requests = jsonb_set(requests, array[p_model],
+        to_jsonb(coalesce((requests ->> p_model)::int, 0) + 1))
+      where id = p_log_id;
+  end if;
+  return v_slot;
 end;
 $$;
 revoke all on function public.reserve_legacy_provider_attempt(bigint,text,uuid) from public, anon, authenticated;
@@ -81,7 +119,7 @@ declare
   v_slot jsonb;
   v_history uuid;
   v_status text;
-  v_source jsonb := p_result -> 'source_file';
+  v_publication jsonb := '{}'::jsonb;
   v_success boolean := coalesce((p_result ->> 'success')::boolean, false);
 begin
   if p_action = 'register' then
@@ -142,14 +180,8 @@ begin
     v_status := 'claimed';
   elsif p_action = 'finish' and v_status = 'running' then
     if v_success and v_run.user_id is not null then
-      insert into public.guide_history (user_id, title, study_type, source_filename, source_credit, items)
-      values (v_run.user_id, p_result ->> 'title', p_result ->> 'study_type',
-              p_result ->> 'source_filename', nullif(p_result -> 'source_credit', 'null'::jsonb), p_result -> 'items')
-      returning id into v_history;
-      if v_source is not null and v_source <> 'null'::jsonb then
-        insert into public.guide_source_files (user_id, history_id, name, kind, content_base64)
-        values (v_run.user_id, v_history, v_source ->> 'name', v_source ->> 'kind', v_source ->> 'content_base64');
-      end if;
+      v_publication := private.publish_generation(v_run.user_id, p_result);
+      v_history := (v_publication ->> 'history_id')::uuid;
     end if;
     update public.generation_logs
       set success = v_success, error_kind = p_result ->> 'error_kind',
@@ -166,7 +198,7 @@ begin
       when v_status = 'cancelled' then case when exists (
         select from private.provider_attempts where log_id = v_run.log_id
       ) or exists (select from public.generation_logs where id = v_run.log_id and requests <> '{}'::jsonb)
-        then 'committed' else 'prevented' end end, 'history_id', coalesce(v_history, v_run.history_id));
+        then 'committed' else 'prevented' end end, 'history_id', coalesce(v_history, v_run.history_id)) || (v_publication - 'history_id');
 end;
 $$;
 
