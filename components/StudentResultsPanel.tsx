@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
+import ModalDialog from '@/components/ModalDialog';
 import { apiFetch, errorMessage } from '@/lib/api-client';
 import { studentLabel } from '@/lib/classes-shared';
 import { formatDueDate } from '@/lib/due-dates';
@@ -53,6 +54,8 @@ export default function StudentResultsPanel({
   student: ResultsStudent;
   onClose: () => void;
 }) {
+  const titleId = useId();
+  const descriptionId = useId();
   const [state, setState] = useState<LoadState>({ status: 'loading' });
 
   useEffect(() => {
@@ -75,35 +78,32 @@ export default function StudentResultsPanel({
   }, [classId, student.studentId]);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="student-results-title"
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/60 p-6"
+    <ModalDialog
+      titleId={titleId}
+      descriptionId={descriptionId}
+      onDismiss={onClose}
+      recoverNativeClose
+      className="max-h-[calc(100dvh-3rem)] w-[calc(100%-3rem)] max-w-md space-y-4 overflow-y-auto sheet paper-shadow rounded-lg p-6 shadow-xl"
     >
-      <div className="w-full max-w-md space-y-4 sheet paper-shadow rounded-lg p-6 shadow-xl">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0 space-y-1">
-            <h2 id="student-results-title" className="truncate text-lg font-semibold">
-              {studentLabel(student)}
-            </h2>
-            <p className="truncate text-sm text-muted">
-              {student.displayName && student.email ? `${student.email} · ` : ''}
-              Joined {new Date(student.joinedAt).toLocaleDateString()}
-            </p>
-          </div>
-          <button
-            type="button"
-            autoFocus
-            onClick={onClose}
-            className="btn btn-secondary shrink-0"
-          >
-            Close
-          </button>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <h2 id={titleId} className="truncate text-lg font-semibold">
+            {studentLabel(student)}
+          </h2>
+          <p id={descriptionId} className="truncate text-sm text-muted">
+            {student.displayName && student.email ? `${student.email} · ` : ''}
+            Joined {new Date(student.joinedAt).toLocaleDateString()}
+          </p>
         </div>
+        <button
+          type="button"
+          data-initial-focus=""
+          onClick={onClose}
+          className="btn btn-secondary shrink-0"
+        >
+          Close
+        </button>
+      </div>
 
         {state.status === 'loading' && <p className="text-sm text-muted">Loading attempts...</p>}
 
@@ -159,7 +159,6 @@ export default function StudentResultsPanel({
             ))}
           </ul>
         )}
-      </div>
-    </div>
+    </ModalDialog>
   );
 }
