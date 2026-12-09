@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   } | null,
   pathname: '/classes',
   classes: [] as StudentClassPostSource[],
-  adminInbox: [] as { id: string; actor_id: string; action: string; occurred_at: string; read_at: string | null }[],
+  adminInbox: [] as { id: string; actor_id: string; actor_name?: string | null; action: string; occurred_at: string; read_at: string | null }[],
   teacherInbox: [] as { id: string; action: string; occurred_at: string; read_at: string | null; class_id: string; class_name: string; student_name: string }[],
   channelListeners: [] as { event: string; filter: Record<string, unknown>; callback: ChannelCallback }[],
   removeChannelCalls: 0,
@@ -366,6 +366,23 @@ it('shows admins an inbox with server-persisted read status and clears it on acc
   nextView.rerender(<CardBox />);
   expect(screen.queryByText('New user registered')).toBeNull();
   expect(screen.getByRole('button', { name: 'Admin notifications' }).getAttribute('aria-expanded')).toBe('false');
+});
+
+it("shows the person's name on admin alerts and falls back to the account ID", async () => {
+  state.profile = { role: 'admin', roleChosenAt: '2026-10-20', displayName: 'Admin' };
+  const occurred_at = new Date().toISOString();
+  state.adminInbox = [
+    { id: 'named', actor_id: '11111111-1111-4111-8111-111111111111', actor_name: 'Ana Cruz', action: 'Signed in', occurred_at, read_at: null },
+    { id: 'unnamed', actor_id: '22222222-2222-4222-8222-222222222222', actor_name: null, action: 'Signed in', occurred_at, read_at: null },
+  ];
+  render(<CardBox />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Admin notifications (2 unread)' }));
+  const panel = screen.getByRole('region', { name: 'Admin notifications' });
+  expect(within(panel).getByText('Ana Cruz')).toBeTruthy();
+  expect(within(panel).queryByText(/11111111-1111/)).toBeNull();
+  expect(within(panel).getByText('Account ID 22222222-2222-4222-8222-222222222222')).toBeTruthy();
+  expect(within(panel).getByRole('button', { name: 'Mark as read: Signed in, Ana Cruz' })).toBeTruthy();
+  expect(within(panel).getByRole('button', { name: 'Mark as read: Signed in' })).toBeTruthy();
 });
 
 it('shows a teacher the student activity for their class with an unread badge and class link', async () => {

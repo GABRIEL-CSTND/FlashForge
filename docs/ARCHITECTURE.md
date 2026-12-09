@@ -1037,8 +1037,13 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   `scheduleAdminActivity()` calls in `lib/admin-activity-email.ts` (`Saved a study set`,
   `Edited study cards`, `Chose an account role`, `Left a class`, `Removed a student from a
   class`), call `public.queue_admin_activity()`. Alerts show the event, timestamp, and
-  `actor_id` (searchable on **Admin → Users** via `admin_list_users()`); deleting an account
-  cascades identifiable alerts away and records an unattributed `Deleted an account` alert.
+  the person's current display name: `GET /api/admin/notifications`
+  (`lib/activity-inbox-route.ts`) looks up `profiles.display_name` for the alerts'
+  `actor_id`s with the service-role client and adds it as `actor_name`. An account without
+  a name, or a failed lookup (reported as a handled server error), shows the `actor_id`
+  instead, which is searchable on **Admin → Users** via `admin_list_users()`. Deleting an
+  account cascades identifiable alerts away and records an unattributed `Deleted an
+  account` alert.
 - **What teachers receive (#183):** triggers (`private.capture_teacher_activity()`) on
   `class_members` and graded `attempts` record `Student joined your class`, `Student
   completed an assignment`, and `Student completed a quiz` in `private.teacher_activity_inbox`
