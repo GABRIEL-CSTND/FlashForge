@@ -181,3 +181,28 @@ describe('RoleChooser', () => {
     }
   });
 });
+
+describe('RoleChooser Tab containment with a chosen role (#208)', () => {
+  it("keeps Shift+Tab inside once I'm a teacher is chosen", async () => {
+    const layout = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+      () => [new DOMRect()] as unknown as DOMRectList
+    );
+    try {
+      renderChooser();
+      await screen.findByRole('dialog', { name: 'Welcome to FlashForge!' });
+      const teacher = screen.getByRole('radio', { name: /I'm a teacher/ });
+      fireEvent.click(teacher);
+      teacher.focus();
+      const signOut = screen.getByRole('button', { name: 'Sign out' });
+
+      // The checked radio is its group's only tab stop, so it is the dialog's first.
+      expect(fireEvent.keyDown(teacher, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(signOut);
+      // And Tab from the last stop comes back to the chosen role, not the other one.
+      expect(fireEvent.keyDown(signOut, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(teacher);
+    } finally {
+      layout.mockRestore();
+    }
+  });
+});

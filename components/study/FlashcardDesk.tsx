@@ -101,7 +101,9 @@ export default function FlashcardDesk({
   if (count > seen) {
     setSeen(count);
     setDeck((d) => ({ ...d, order: [...d.order, ...Array.from({ length: count - seen }, (_, k) => seen + k)] }));
-    setRounds((prev) => extendMatchRounds(prev, deck.pos, count, mode === 'match'));
+    // The deck's new length: the whole set on a first pass, or the Missed it
+    // cards plus the new ones in practice.
+    setRounds((prev) => extendMatchRounds(prev, deck.pos, deck.order.length + count - seen, mode === 'match'));
   }
   // Answers from the current pass, for review and for scoring the first pass.
   const [answers, setAnswers] = useState<Record<number, CardAnswer>>({});
@@ -450,7 +452,9 @@ export default function FlashcardDesk({
     if (scrollBox instanceof HTMLElement && e.clientX - scrollBox.getBoundingClientRect().left > scrollBox.clientWidth) return;
     const selection = window.getSelection?.();
     if (selection && selection.type === 'Range' && selection.toString().length > 0) return;
-    flipButtonRef.current?.focus({ preventScroll: true });
+    // A mouse click shouldn't draw the keyboard focus ring. TypeScript's DOM types
+    // don't have focusVisible yet.
+    flipButtonRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
     flip();
   };
 

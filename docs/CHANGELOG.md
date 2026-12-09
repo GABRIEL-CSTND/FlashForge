@@ -27,6 +27,12 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Review follow-ups for #204, #205 and #208.** Missed it practice in Match counts its
+  rounds from the practice cards when more cards arrive while the AI is still writing
+  (it showed too many rounds and could deal a one-card round). Clicking a flashcard to
+  flip it no longer draws the keyboard focus ring. The role chooser keeps Shift+Tab
+  inside the dialog after *I'm a teacher* is chosen: `ModalDialog` now treats a radio
+  group as one tab stop.
 - **Study desk streaming & empty-deck percentage (#204).** Preserved active and
   completed Match round boundaries when new cards stream in so pairings are never wiped
   and the desk never soft-locks, prevented `onComplete` from firing before all
