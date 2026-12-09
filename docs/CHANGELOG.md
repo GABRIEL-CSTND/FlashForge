@@ -27,6 +27,16 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Study desk streaming & empty-deck percentage (#204).** Preserved active and
+  completed Match round boundaries when new cards stream in so pairings are never wiped
+  and the desk never soft-locks, prevented `onComplete` from firing before all
+  `expected` cards arrive in `FlashcardDesk` and `QuizDesk`, and guarded empty-deck
+  percentages against `NaN% correct`.
+- **FlashcardDesk Flip-mode scrolling & Match practice focus (#205).** Enabled
+  `pointer-events: auto` on the current card in Flip mode so overflowing card text can
+  scroll while clicks (excluding text selections) focus and trigger the flip button,
+  and moved focus to the first slip of `MatchBoard` when starting Missed-it practice
+  from Match mode.
 - **RoleChooser and StudentResultsPanel modal focus & scroll (#208).** Migrated
   `RoleChooser` and `StudentResultsPanel` to the shared `ModalDialog` wrapper so both
   trap keyboard focus inside while open, restore focus on close, scroll cleanly without
