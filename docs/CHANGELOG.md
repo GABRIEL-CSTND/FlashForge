@@ -42,6 +42,10 @@ with the next release of `dev` to `main`.
   trap keyboard focus inside while open, restore focus on close, scroll cleanly without
   clipping on short viewports (`max-h-[calc(100dvh-3rem)] overflow-y-auto`), and keep
   mandatory role selection open on `Escape`.
+- **CardEditor tablist keyboard navigation and set rename accessibility (#210).** Added
+  roving `tabIndex` and `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard switching with
+  focus movement to `CardEditor` tabs, and added `aria-label`, `aria-invalid`,
+  `aria-describedby`, and `role="alert"` error announcements to the set rename input.
 - **Upgraded Next.js to 16.5.1 (#194):** upgraded `next` and `eslint-config-next` from
   16.4.6 to 16.5.1 so Chrome's hidden-document `ViewTransition` skip reason is treated as
   an expected skip instead of triggering a global recoverable error (React #38034), while

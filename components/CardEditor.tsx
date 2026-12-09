@@ -144,8 +144,33 @@ export default function CardEditor({
   const [savedConfirmation, setSavedConfirmation] = useState<string | null>(null);
   const [error, setError] = useState<{ message: string; cardIndex: number | null } | null>(null);
   const [saving, setSaving] = useState(false);
+  const editTabRef = useRef<HTMLButtonElement>(null);
+  const enterTabRef = useRef<HTMLButtonElement>(null);
   const firstEntryInputRef = useRef<HTMLTextAreaElement>(null);
   const idBase = useId();
+
+  const switchTab = (next: CardEditorTab, focusTab = false) => {
+    setActiveTab(next);
+    setError(null);
+    if (focusTab) {
+      (next === 'edit' ? editTabRef : enterTabRef).current?.focus();
+    } else if (next === 'enter') {
+      setTimeout(() => firstEntryInputRef.current?.focus(), 0);
+    }
+  };
+
+  const onTabKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      e.preventDefault();
+      switchTab(activeTab === 'edit' ? 'enter' : 'edit', true);
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      switchTab('edit', true);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      switchTab('enter', true);
+    }
+  };
 
   const isMixed = studyType === 'mixed';
   const payload = drafts.map(toPayload);
@@ -287,18 +312,18 @@ export default function CardEditor({
       <div
         role="tablist"
         aria-label="Card editor tabs"
+        onKeyDown={onTabKeyDown}
         className="flex gap-2 border-b border-ink/15 pb-2"
       >
         <button
+          ref={editTabRef}
           type="button"
           role="tab"
           id={`${idBase}-tab-edit`}
+          tabIndex={activeTab === 'edit' ? 0 : -1}
           aria-selected={activeTab === 'edit'}
           aria-controls={`${idBase}-panel-edit`}
-          onClick={() => {
-            setActiveTab('edit');
-            setError(null);
-          }}
+          onClick={() => switchTab('edit')}
           className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
             activeTab === 'edit' ? 'bg-accent text-ink' : 'text-muted hover:text-ink'
           }`}
@@ -306,16 +331,14 @@ export default function CardEditor({
           All cards ({drafts.length})
         </button>
         <button
+          ref={enterTabRef}
           type="button"
           role="tab"
           id={`${idBase}-tab-enter`}
+          tabIndex={activeTab === 'enter' ? 0 : -1}
           aria-selected={activeTab === 'enter'}
           aria-controls={`${idBase}-panel-enter`}
-          onClick={() => {
-            setActiveTab('enter');
-            setError(null);
-            setTimeout(() => firstEntryInputRef.current?.focus(), 0);
-          }}
+          onClick={() => switchTab('enter')}
           className={`rounded-lg px-4 py-2 text-sm font-semibold transition-colors ${
             activeTab === 'enter' ? 'bg-accent text-ink' : 'text-muted hover:text-ink'
           }`}
