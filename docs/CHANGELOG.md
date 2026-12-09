@@ -27,6 +27,11 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Student NotificationBell clamping, stale-fetch guard, and error state (#203).**
+  Added `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport clamping to
+  `NotificationBell`, guarded against out-of-order responses across concurrent refreshes
+  or account switches, and added loading/error states with a `"Try again"` button instead
+  of silently showing `"No teacher posts yet"`.
 - **ActivityNotificationBell popover clipping (#197).** Aligned the admin and teacher
   notification bell popover to open to the right (`sm:left-0` and `sm:top-[calc(100%+10px)]`,
   matching `NotificationBell`) with `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport
