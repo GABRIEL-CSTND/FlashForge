@@ -32,6 +32,27 @@ with the next release of `dev` to `main`.
   `NotificationBell`, guarded against out-of-order responses across concurrent refreshes
   or account switches, and added loading/error states with a `"Try again"` button instead
   of silently showing `"No teacher posts yet"`.
+- **ActivityNotificationBell popover clipping (#197).** Aligned the admin and teacher
+  notification bell popover to open to the right (`sm:left-0` and `sm:top-[calc(100%+10px)]`,
+  matching `NotificationBell`) with `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport
+  clamping so the panel stays inside the viewport across mobile, tablet, and desktop widths.
+- **NotesSheet focus ring and drag-leave highlight (#209).** Added a `:focus-visible`
+  inset brass ring on `.notes-sheet` for keyboard users and guarded `onDragLeave` so
+  dragging a file over child elements no longer flickers the drop highlight off.
+- **SlipMenu overflow, clipping, and downward option order (#196).** Added horizontal
+  and vertical scrollport padding with `overflow-x: hidden` and subtle scrollbar styling
+  when `SlipMenu` needs vertical scrolling so rotated paper slips are not clipped and
+  never trigger a horizontal scrollbar. When `SlipMenu` flips downward near the top of
+  the viewport, options now render in natural top-to-bottom order (`flex-col`) with
+  matching `ArrowUp`/`ArrowDown` navigation, and inline layout styles reset cleanly on
+  viewport resize and reopen.
+- **MatchBoard mobile term slips and grading labels (#206).** Added vertical padding
+  (`py-2`), `min-w-0`, and `[overflow-wrap:anywhere]` to mobile term slips so long
+  words wrap cleanly in the 2-column grid, and added `Right`/`Wrong` status to
+  submitted term slips' `aria-label`.
+- **Admin search loading state (#201).** Submitting the search form on `/admin/sets` or
+  `/admin/users` with an unchanged (or empty) query now re-runs the fetch instead of
+  leaving the page stuck on `"Loading sets..."` or `"Loading users..."`.
 - **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
   spread across the document when trimming alone is insufficient. The browser keeps
   reading between page batches in background tabs without relying on timers. Reader

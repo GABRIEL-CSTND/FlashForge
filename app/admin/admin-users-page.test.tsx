@@ -113,4 +113,15 @@ describe('admin users page', () => {
     expect(await screen.findByText('The admin pages are only for admins.')).toBeTruthy();
     expect(state.calls).toEqual([]);
   });
+
+  it('re-fetches instead of getting stuck loading when submitting an unchanged query (#201)', async () => {
+    render(<AdminUsersPage />);
+    await screen.findByText('Gabriel');
+
+    // Submit empty/unchanged search directly
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await screen.findByText('Gabriel');
+    expect(screen.queryByText('Loading users...')).toBeNull();
+    expect(state.calls.map((c) => c.path)).toEqual(['/api/admin/users?q=', '/api/admin/users?q=']);
+  });
 });
