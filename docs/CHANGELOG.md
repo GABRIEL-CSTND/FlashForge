@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **MatchBoard mobile term slips and grading labels (#206).** Added vertical padding
+  (`py-2`), `min-w-0`, and `[overflow-wrap:anywhere]` to mobile term slips so long
+  words wrap cleanly in the 2-column grid, and added `Right`/`Wrong` status to
+  submitted term slips' `aria-label`.
 - **Admin search loading state (#201).** Submitting the search form on `/admin/sets` or
   `/admin/users` with an unchanged (or empty) query now re-runs the fetch instead of
   leaving the page stuck on `"Loading sets..."` or `"Loading users..."`.
