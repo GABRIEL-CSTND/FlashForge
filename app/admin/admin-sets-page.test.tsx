@@ -109,4 +109,15 @@ describe('admin sets page', () => {
     render(<AdminPage />);
     expect(screen.getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/', '/admin/users', '/admin/sets', '/admin/usage']);
   });
+
+  it('re-fetches instead of getting stuck loading when submitting an unchanged query (#201)', async () => {
+    render(<AdminSetsPage />);
+    await screen.findByText('Cell parts');
+
+    // Submit empty/unchanged search directly
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await screen.findByText('Cell parts');
+    expect(screen.queryByText('Loading sets...')).toBeNull();
+    expect(state.calls.map((c) => c.path)).toEqual(['/api/admin/sets?q=', '/api/admin/sets?q=']);
+  });
 });
