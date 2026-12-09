@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import StudyViewer, { type StudyResult } from '@/components/StudyViewer';
+import FlashcardDesk from '@/components/study/FlashcardDesk';
+import QuizDesk from '@/components/study/QuizDesk';
 
 afterEach(() => {
   cleanup();
@@ -1227,5 +1229,55 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
     expect(screen.queryByTestId('view-pile-got')).toBeNull();
     expect(screen.queryByTestId('view-pile-missed')).toBeNull();
+  });
+});
+
+describe('streaming & empty-deck guards (#204)', () => {
+  it('keeps Match pairings intact when cards stream in and does not soft-lock between rounds', () => {
+    const view = render(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 4)} expected={6} />);
+    click('Match');
+    // Pair 1 of 4 in round 0, then 5th card arrives mid-round.
+    pair('Fluid inside the chloroplast', 'Stroma');
+    view.rerender(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 5)} expected={6} />);
+    // Existing pairing is still intact!
+    expect(clue('Fluid inside the chloroplast').textContent).toContain('Stroma');
+
+    // Finish round 0 (4 cards). Now test finishing 5 cards before 6th arrives.
+    cleanup();
+    const view2 = render(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 5)} expected={6} />);
+    click('Match');
+    for (const c of SIX.slice(0, 5)) pair(c.question, c.answer);
+    click('Submit Answers');
+    click('See results →');
+    expect(screen.getByText('Session done')).toBeTruthy();
+
+    // 6th card arrives after finishing round 0 of 5: should open round 1 cleanly instead of soft-locking.
+    view2.rerender(<StudyViewer title="Bio" studyType="flashcard" cards={SIX} expected={6} />);
+    expect(clue(SIX[5].question)).toBeTruthy();
+  });
+
+  it('waits until all expected cards arrive before firing onComplete once', () => {
+    const onComplete = vi.fn<(r: StudyResult) => void>();
+    const view = render(<StudyViewer title="Networking" studyType="multiple_choice" cards={[MC_CARDS[0]]} expected={2} onComplete={onComplete} />);
+    click('Network');
+    click('See your score →');
+    expect(onComplete).not.toHaveBeenCalled();
+
+    view.rerender(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} expected={2} onComplete={onComplete} />);
+    click('TCP');
+    click('See your score →');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ total: 2, correct: 2 }));
+  });
+
+  it('never displays NaN% correct when rendered with zero cards', () => {
+    render(<QuizDesk title="Empty quiz" studyType="multiple_choice" cards={[]} />);
+    expect(screen.getByText('0% correct')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+
+    cleanup();
+    render(<FlashcardDesk title="Empty flashcards" cards={[]} />);
+    expect(screen.getByText('in Got it')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
   });
 });
