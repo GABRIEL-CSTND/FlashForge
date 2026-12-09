@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { withGenerationRun } from '@/test-utils/generation-fetch';
+
 const getSession = vi.fn();
 vi.mock('@/lib/supabase', () => ({ supabase: { auth: { getSession: () => getSession() } } }));
 const planPdfUpload = vi.fn();
@@ -65,7 +67,7 @@ describe('what a deck is made from', () => {
     const sent = await formFor({ kind: 'file', notes: '', file: pdf }, settings, onRead);
     expect(sent).toMatchObject({ pages: JSON.stringify(['Page one', 'Page two']), fileName: 'lecture.pdf' });
     expect(sent).not.toHaveProperty('file');
-    expect(planPdfUpload).toHaveBeenCalledWith(pdf, onRead);
+    expect(planPdfUpload).toHaveBeenCalledWith(pdf, onRead, undefined);
 
     // Scanned: the server reads it.
     planPdfUpload.mockResolvedValueOnce({ kind: 'file' });
@@ -91,7 +93,7 @@ describe('making the deck', () => {
         { type: 'result', status: 200, body: guide },
       ])
     );
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', withGenerationRun(fetchMock));
     const step = vi.fn();
     const onCards = vi.fn();
     const outcome = await requestGuide(new FormData(), { step, cards: onCards });
@@ -99,24 +101,24 @@ describe('making the deck', () => {
     expect(outcome).toEqual({ ok: true, guide });
     expect(step.mock.calls.map(([e]) => e.step)).toEqual(['reading', 'writing']);
     expect(onCards).toHaveBeenCalledWith(expect.objectContaining({ title: 'Cells', items: cards }));
-    expect(fetchMock).toHaveBeenCalledWith('/api/generate', expect.objectContaining({ method: 'POST', headers: { Accept: PROGRESS_MIME } }));
+    expect(fetchMock).toHaveBeenCalledWith('/api/generate', expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ Accept: PROGRESS_MIME }) }));
   });
 
   it('sends the session token when signed in', async () => {
     getSession.mockResolvedValue({ data: { session: { access_token: 'token-1' } } });
     const fetchMock = vi.fn(async () => streamed([{ type: 'result', status: 200, body: guide }]));
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', withGenerationRun(fetchMock));
     await requestGuide(new FormData());
     expect(fetchMock).toHaveBeenCalledWith(
       '/api/generate',
-      expect.objectContaining({ headers: { Accept: PROGRESS_MIME, Authorization: 'Bearer token-1' } })
+      expect.objectContaining({ headers: expect.objectContaining({ Accept: PROGRESS_MIME, Authorization: 'Bearer token-1' }) })
     );
   });
 
   it("says why it failed, and keeps the cards that came first", async () => {
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () =>
+      withGenerationRun(async () =>
         streamed([
           { type: 'cards', title: 'Cells', sourceFilename: null, source: null, studyType: 'multiple_choice', items: cards },
           { type: 'result', status: 502, body: { error: 'The AI stopped early.' } },
@@ -128,7 +130,7 @@ describe('making the deck', () => {
   });
 
   it('passes on the daily limit message', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: "You've reached today's limit of 3 study guides." }, { status: 429 })));
+    vi.stubGlobal('fetch', withGenerationRun(async () => Response.json({ error: "You've reached today's limit of 3 study guides." }, { status: 429 })));
     expect(await requestGuide(new FormData())).toEqual({
       ok: false,
       message: "You've reached today's limit of 3 study guides.",
@@ -137,7 +139,7 @@ describe('making the deck', () => {
   });
 
   it("says when the server can't be reached", async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('fetch failed'))));
+    vi.stubGlobal('fetch', withGenerationRun(async () => Promise.reject(new TypeError('fetch failed'))));
     expect(await requestGuide(new FormData())).toEqual({ ok: false, message: UNREACHABLE, partial: null });
   });
 });

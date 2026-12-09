@@ -12,9 +12,22 @@ vi.mock('@/lib/gemini', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/gemini')>();
   return {
     ...actual,
-    generateStudyItems: vi.fn((_text: string, _type: string, opts: { onRequest: (m: string) => void }) =>
-      gemini.run!(opts.onRequest)
-    ),
+    generateStudyItems: vi.fn(async (_text: string, _type: string, opts: {
+      beforeRequest: (model: string) => Promise<void>;
+      onRequest: (model: string) => void;
+    }) => {
+      let dispatched = Promise.resolve();
+      try {
+        return await gemini.run!(model => {
+          dispatched = dispatched.then(async () => {
+            await opts.beforeRequest(model);
+            opts.onRequest(model);
+          });
+        });
+      } finally {
+        await dispatched;
+      }
+    }),
   };
 });
 const pdf = vi.hoisted(() => ({ text: '' }));
@@ -31,7 +44,7 @@ vi.mock('@/lib/web-page', async (importOriginal) => {
   return { ...actual, fetchWebPage: vi.fn((url: string) => web.fetch!(url)) };
 });
 vi.mock('unpdf', () => ({
-  getDocumentProxy: async () => ({}),
+  getDocumentProxy: async () => ({ loadingTask: { destroy: async () => {} } }),
   // Like the real one: a list of pages when pages are kept apart, one string when merged.
   extractText: async (_pdf: unknown, options?: { mergePages?: boolean }) => ({
     text: options?.mergePages === false ? [pdf.text] : pdf.text,
@@ -72,6 +85,13 @@ beforeEach(() => {
     },
     users: { sam: STUDENT },
     rpc: {
+      reserve_legacy_provider_attempt: (args, db) => {
+        const log = db.rows.generation_logs.find(row => row.id === args.p_log_id)!;
+        const requests = log.requests as Record<string, number>;
+        const model = String(args.p_model);
+        requests[model] = (requests[model] ?? 0) + 1;
+        return { status: 'claimed', resets_at: new Date(Date.now() + 86_400_000).toISOString() };
+      },
       start_generation: (args, db) => {
         limit.calls.push(args);
         if (limit.fail) throw { code: 'XX000', message: 'database down' };

@@ -1,5 +1,5 @@
 import { after, NextRequest, NextResponse } from 'next/server';
-import { generateStudyItems, GeminiError, type Attachment } from '@/lib/gemini';
+import { generateStudyItems, GeminiError, MODEL_IDS, type Attachment } from '@/lib/gemini';
 import { isStudyType, parseDifficulty, parseQuestionCount } from '@/lib/study-types';
 import {
   FILE_TYPES,
@@ -23,9 +23,10 @@ import {
   recordGeneration,
   startGeneration,
   type GenerationLog,
+  type GenerationSlot,
   type GenerationState,
 } from '@/lib/generation-logs';
-import { limitMessage } from '@/lib/generation-limits';
+import { limitMessage, ProviderBudgetReached } from '@/lib/generation-limits';
 import {
   encodeEvent,
   PROGRESS_MIME,
@@ -33,7 +34,9 @@ import {
   type ProgressEvent,
   type StepEvent,
 } from '@/lib/generation-progress';
-import { addToHistory } from '@/lib/history';
+import { addToHistory, historySourceFile } from '@/lib/history';
+import { advanceRun, reserveDispatch, RUN_HEADER } from '@/lib/generation-runs';
+import { isUuid } from '@/lib/ids';
 import { reportHandledServerError } from '@/lib/report-server-error';
 
 export const runtime = 'nodejs';
@@ -49,8 +52,12 @@ async function extractText(file: File): Promise<{ text: string; units?: SourceUn
     case 'pdf': {
       const { extractText: extractPdfText, getDocumentProxy } = await import('unpdf');
       const pdf = await getDocumentProxy(bytes);
-      const { text: pages } = await extractPdfText(pdf, { mergePages: false });
-      return pageUnits(pages);
+      try {
+        const { text: pages } = await extractPdfText(pdf, { mergePages: false });
+        return pageUnits(pages);
+      } finally {
+        await pdf.loadingTask.destroy().catch(() => {});
+      }
     }
     // Word and PowerPoint (#71).
     case 'docx':
@@ -70,8 +77,14 @@ async function generate(
   req: NextRequest,
   report: (event: StepEvent | CardsEvent) => void = () => {},
   // Send the first cards as they are written (only when progress is on).
-  preview = false
+  preview = false,
 ): Promise<NextResponse> {
+  const runId = req.headers.get(RUN_HEADER);
+  if (runId !== null && !isUuid(runId)) {
+    return NextResponse.json({ error: 'Invalid generation run.' }, { status: 400 });
+  }
+  let runStarted = false;
+  let published = false;
   const startedAt = Date.now();
   const log: GenerationLog = {
     studyType: 'flashcard',
@@ -86,18 +99,28 @@ async function generate(
     Object.assign(log, outcome, { durationMs: Date.now() - startedAt });
     return res;
   };
-  // The usage log is written once the response has gone out, so it never slows
-  // generation down, and only once the generation itself has finished. With
-  // progress on, the response can end first (the student closes the page) while
-  // the AI is still working; logging right then would save a failure that
-  // doesn't count toward the daily limit (#63), though the AI was used. after()
-  // keeps the server running until this has finished.
+  // A managed run accounts for provider attempts and publishes successful
+  // results in the same database lifecycle. after() finalizes unsuccessful
+  // runs and keeps the accounting path alive through a disconnected stream.
   let finish!: () => void;
   const finished = new Promise<void>((resolve) => (finish = resolve));
   after(async () => {
     await finished;
-    await recordGeneration(req, state, log);
+    if (!runId) {
+      await recordGeneration(req, state, log);
+    } else if (state.caller && runStarted && !published && log.errorKind !== 'cancelled') {
+      try {
+        await advanceRun(runId, state.caller, 'finish', { p_result: {
+          success: false, error_kind: log.errorKind, duration_ms: log.durationMs,
+        } });
+      } catch (err) {
+        await reportHandledServerError('generation', err);
+      }
+    }
   });
+
+  const cancelled = () => done(NextResponse.json({ error: 'Generation was cancelled.' }, { status: 409 }),
+    { success: false, errorKind: 'cancelled' });
 
   try {
     const formData = await req.formData();
@@ -121,8 +144,25 @@ async function generate(
 
     // Reserve a slot under both daily limits before any AI request.
     state.caller = await identifyCaller(req);
+    const caller = state.caller;
     try {
-      const slot = await startGeneration(state.caller, studyType);
+      let slot: GenerationSlot;
+      if (runId) {
+        const run = await advanceRun(runId, caller, 'start', { p_study_type: studyType });
+        if (run.status === 'cancelled') return cancelled();
+        if (run.status !== 'started' && run.status !== 'limited') {
+          return done(NextResponse.json({ error: 'This generation is no longer available.' }, { status: 409 }),
+            { success: false, errorKind: 'server_error' });
+        }
+        runStarted = run.status === 'started';
+        const data = run.slot as { id: number; limit: number; reason: string; resets_at: string };
+        slot = runStarted
+          ? { allowed: true as const, id: data.id }
+          : { allowed: false as const, limit: data.limit, resetsAt: data.resets_at,
+              reason: data.reason === 'failures' || data.reason === 'overall' ? data.reason : 'guides' as const };
+      } else {
+        slot = await startGeneration(caller, studyType);
+      }
       if (!slot.allowed) {
         state.refused = true;
         return done(
@@ -145,7 +185,6 @@ async function generate(
         { success: false, errorKind: 'server_error' }
       );
     }
-
     report({ type: 'step', step: 'reading' });
     let text: string;
     let title: string;
@@ -269,17 +308,16 @@ async function generate(
         { success: false, errorKind: 'unreadable' }
       );
     }
-
     report({ type: 'step', step: 'writing' });
     // Every request after the first is a retry or a switch to the next model.
     let attempts = 0;
-    let firstModel = '';
     const { items, model } = await generateStudyItems(text, studyType, {
       count,
       attachment,
       difficulty,
       focus,
       units,
+      beforeRequest: (model) => reserveDispatch(runId, caller, state.reservedId!, model),
       onCards: preview
         ? (cards) =>
             report({
@@ -294,15 +332,37 @@ async function generate(
       onRequest: (m) => {
         log.requests[m] = (log.requests[m] ?? 0) + 1;
         attempts += 1;
-        if (attempts === 1) firstModel = m;
-        else report({ type: 'step', step: 'writing', attempt: attempts, backup: m !== firstModel });
+        if (attempts > 1 || m !== MODEL_IDS[0]) {
+          report({ type: 'step', step: 'writing', attempt: attempts, backup: m !== MODEL_IDS[0] });
+        }
       },
     });
 
     // A signed-in user keeps every guide they make in History, saved or not.
-    const historyId = state.caller?.userId
-      ? await addToHistory(state.caller.userId, { title, studyType, sourceFilename, source, items, sourceFile })
-      : null;
+    let historyId: string | null = null;
+    let storageNotice: 'history' | 'source' | undefined;
+    if (runId) {
+      const sourcePayload = caller.userId && sourceFile
+        ? await historySourceFile(sourceFile).catch(() => null)
+        : null;
+      const result = await advanceRun(runId, caller, 'finish', { p_result: {
+        success: true, title, study_type: studyType, source_filename: sourceFilename, source_credit: source,
+        items, source_file: sourcePayload, model, duration_ms: Date.now() - startedAt,
+      } });
+      if (result.status !== 'finished') return cancelled();
+      published = true;
+      historyId = result.history_id;
+      if (result.history_error) {
+        storageNotice = 'history';
+        const error = new Error('Could not keep the generated guide in History (' + result.history_error + ')');
+        console.error('[generate]', error.message);
+        await reportHandledServerError('generation', error);
+      } else if (result.source_omitted) {
+        storageNotice = 'source';
+      }
+    } else if (caller.userId) {
+      historyId = await addToHistory(caller.userId, { title, studyType, sourceFilename, source, items, sourceFile });
+    }
 
     return done(
       NextResponse.json({
@@ -316,10 +376,16 @@ async function generate(
         model,
         // The guide's entry in History; null when signed out, or if it couldn't be kept.
         historyId,
+        ...(storageNotice ? { storageNotice } : {}),
       }),
       { success: true, errorKind: null, model }
     );
   } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') return cancelled();
+    if (err instanceof ProviderBudgetReached) {
+      return done(NextResponse.json({ error: err.message, limit: err.limit, resetsAt: err.resetsAt }, { status: 429 }),
+        { success: false, errorKind: 'limit' });
+    }
     // Never send raw API errors to the browser; log the details server-side instead.
     console.error('[generate] failed:', err);
     if (err instanceof GeminiError && err.unreadable) {
@@ -361,8 +427,9 @@ export async function POST(req: NextRequest) {
       controller = c;
     },
     cancel() {
-      // The browser went away; keep generating (the usage log still needs the outcome) but stop writing.
       open = false;
+      // Closing the response consumer leaves the generation running. The
+      // owned run is only cancelled by the explicit control request.
     },
   });
   const send = (event: ProgressEvent) => {

@@ -79,6 +79,7 @@ export function isPublicAddress(ip: string): boolean {
 type AddressCheck = (ip: string) => boolean;
 
 export interface FetchOptions {
+  signal?: AbortSignal;
   // Tests only: which addresses and ports may be fetched.
   isAllowed?: AddressCheck;
   allowedPorts?: number[];
@@ -126,7 +127,7 @@ interface RawResponse {
   body: Buffer;
 }
 
-function get(url: URL, isAllowed: AddressCheck): Promise<RawResponse> {
+function get(url: URL, isAllowed: AddressCheck, signal?: AbortSignal): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http;
     const req = client.request(
@@ -134,6 +135,7 @@ function get(url: URL, isAllowed: AddressCheck): Promise<RawResponse> {
       {
         method: 'GET',
         lookup: checkedLookup(isAllowed),
+        signal,
         headers: {
           'user-agent': 'FlashForge/1.0 (makes a study guide from a page a student linked)',
           accept: 'text/html,application/xhtml+xml,text/plain;q=0.9',
@@ -188,17 +190,19 @@ export interface WebPage {
   url: string;
 }
 
-export async function fetchWebPage(input: string, { isAllowed = isPublicAddress, allowedPorts }: FetchOptions = {}): Promise<WebPage> {
+export async function fetchWebPage(input: string, { isAllowed = isPublicAddress, allowedPorts, signal }: FetchOptions = {}): Promise<WebPage> {
   let url = parseUserUrl(input, allowedPorts);
   for (let redirects = 0; ; redirects++) {
+    signal?.throwIfAborted();
     // Node connects to an IP address in the link without a lookup, so check it here.
     const host = url.hostname.replace(/^\[|\]$/g, '');
     if (isIP(host) && !isAllowed(host)) throw new WebPageError(`private address ${host}`, PRIVATE_LINK);
 
     let res: RawResponse;
     try {
-      res = await get(url, isAllowed);
+      res = await get(url, isAllowed, signal);
     } catch (err) {
+      signal?.throwIfAborted();
       if (err instanceof WebPageError) throw err;
       if ((err as { code?: string }).code === 'EPRIVATE') throw new WebPageError(String(err), PRIVATE_LINK);
       throw new WebPageError(`could not fetch: ${err instanceof Error ? err.message : String(err)}`, CANT_OPEN);

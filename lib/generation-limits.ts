@@ -51,3 +51,9 @@ export function generateErrorText(status: number, body: { error?: unknown; reset
   const when = new Date(body.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return `${message} You can make more after ${when}.`;
 }
+
+export class ProviderBudgetReached extends Error {
+  constructor(readonly limit: number, readonly resetsAt: string) {
+    super('FlashForge has reached its daily AI request limits. Please try again after they reset.');
+  }
+}

@@ -27,6 +27,8 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Assignment dialog focus (#186).** Keyboard focus stays in the dialog and returns to its opener. Older Safari uses a visibility fallback.
+- **Generator cancellation (#188).** Leaving intentionally can cancel an unfinished guide. A network interruption can still finish into History for signed-in users. Provider attempts use separate model budgets, and a full source store no longer discards a completed guide.
 - **Student NotificationBell clamping, stale-fetch guard, and error state (#203).**
   Added `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport clamping to
   `NotificationBell`, guarded against out-of-order responses across concurrent refreshes

@@ -6,11 +6,12 @@
 
 import type { StudyItem } from '@/components/study/logic';
 import { generateErrorText } from '@/lib/generation-limits';
-import { PROGRESS_MIME, readGeneration, type StepEvent } from '@/lib/generation-progress';
+import { readGeneration, type StepEvent } from '@/lib/generation-progress';
 import { planPdfUpload } from '@/lib/prepare-pdf';
 import { fileKind, linkFromInput, linkProblem, pastedTextProblem, topicProblem, type SourceKind } from '@/lib/sources';
 import { DEFAULT_QUESTION_COUNT, type Difficulty, type StudyType } from '@/lib/study-types';
 import { supabase } from '@/lib/supabase';
+import { createGenerationRequest, type GenerationRequest } from '@/lib/generation-request';
 
 export interface GeneratedGuide {
   title: string;
@@ -66,14 +67,15 @@ export type GuideForm = { kind: 'form'; form: FormData } | { kind: 'problem'; me
 export async function guideForm(
   source: GuideSource,
   settings: GuideSettings,
-  onPdfRead?: (done: number, total: number) => void
+  onPdfRead?: (done: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<GuideForm> {
   const problem = guideSourceProblem(source);
   if (problem) return { kind: 'problem', message: problem };
   const { kind, notes, file } = source;
   const form = new FormData();
   if (kind === 'file' && file && fileKind(file.name, file.type) === 'pdf') {
-    const plan = await planPdfUpload(file, onPdfRead);
+    const plan = await planPdfUpload(file, onPdfRead, signal);
     if (plan.kind === 'problem') return { kind: 'problem', message: plan.message };
     if (plan.kind === 'pages') {
       form.append('pages', JSON.stringify(plan.pages));
@@ -102,24 +104,22 @@ export type GuideOutcome =
 // guide lands in History and counts toward that account's daily limit.
 export async function requestGuide(
   form: FormData,
-  on: { step?: (event: StepEvent) => void; cards?: (guide: GeneratedGuide) => void; signal?: AbortSignal } = {}
+  on: { step?: (event: StepEvent) => void; cards?: (guide: GeneratedGuide) => void; run?: GenerationRequest } = {}
 ): Promise<GuideOutcome> {
+  const run = on.run ?? createGenerationRequest();
   let partial: GeneratedGuide | null = null;
   let outcome: { status: number; body: Record<string, unknown> };
   try {
     const { data } = await supabase.auth.getSession();
-    const token = data.session?.access_token;
-    const res = await fetch('/api/generate', {
-      method: 'POST',
-      body: form,
-      signal: on.signal,
-      // Asking for progress: the server then reports each step as it starts.
-      headers: { Accept: PROGRESS_MIME, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    });
+    const res = await run.send(form, data.session?.access_token, data.session?.user?.id);
+    run.signal.throwIfAborted();
     outcome = await readGeneration(
       res,
-      (step) => on.step?.(step),
+      (step) => {
+        if (!run.signal.aborted) on.step?.(step);
+      },
       (event) => {
+        if (run.signal.aborted) return;
         partial = {
           title: event.title,
           sourceFilename: event.sourceFilename,
