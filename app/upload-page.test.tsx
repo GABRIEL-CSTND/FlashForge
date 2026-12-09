@@ -498,6 +498,55 @@ describe('progress while generating', () => {
     expect(screen.getByRole('button', { name: 'Save this study guide' })).toBeTruthy();
   });
 
+  it.each(['Stay on page', 'Leave without confirmation', 'Retry cancellation'])('recovers the dialog after a failed cancellation with %s', async (action) => {
+    const server = serverYouControl();
+    render(<UploadPage />);
+    chooseFile();
+    make();
+    server.send(cardsSoFar(1));
+    await screen.findByText(CARD_LIST[0].question);
+    fireEvent.click(screen.getByRole('button', { name: '← Exit' }));
+    const commands = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ status: 'cancelled', dispatch: 'committed' }));
+    vi.stubGlobal('fetch', commands);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel generation and leave' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('may still finish');
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(commands).toHaveBeenCalledTimes(action === 'Retry cancellation' ? 2 : 1);
+    server.end();
+  });
+
+  it('keeps focus recoverable after repeated Escape and a native close during a failed cancel', async () => {
+    const server = serverYouControl();
+    render(<UploadPage />);
+    chooseFile();
+    make();
+    server.send(cardsSoFar(1));
+    await screen.findByText(CARD_LIST[0].question);
+    const opener = screen.getByRole('button', { name: '← Exit' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+    let finish!: (response: Response) => void;
+    const command = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', command);
+    const leave = screen.getByRole('button', { name: 'Cancel generation and leave' });
+    fireEvent.click(leave);
+    fireEvent.click(leave);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.keyDown(dialog, { key: 'Escape', repeat: true });
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+    expect(command).toHaveBeenCalledTimes(1);
+    finish(Response.json({}, { status: 403 }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    server.end();
+  });
+
   it('stops a deck still being written when the student leaves it (#94)', async () => {
     const server = serverYouControl();
     vi.stubGlobal('confirm', vi.fn(() => true));

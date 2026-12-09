@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { reportGenerationOutcome } from '@/components/make/GenerationOutcome';
 import ModalDialog from '@/components/ModalDialog';
 import type { GenerationRequest } from '@/lib/generation-request';
 
@@ -110,7 +111,13 @@ export function useGenerationLeave(runRef: RefObject<GenerationRequest | null>, 
   }, [active, reset, runRef]);
 
   const stay = () => {
-    if (!confirming.current && !runRef.current?.signal.aborted) setIntent(null);
+    if (confirming.current) return;
+    if (failed) {
+      runRef.current = null;
+      setFailed(false);
+      reset();
+    }
+    setIntent(null);
   };
 
   const cancel = async () => {
@@ -120,7 +127,8 @@ export function useGenerationLeave(runRef: RefObject<GenerationRequest | null>, 
     setCancelling(true);
     setFailed(false);
     try {
-      await current.cancel();
+      const outcome = await current.cancel();
+      if (runRef.current === current) reportGenerationOutcome(outcome);
     } catch {
       if (runRef.current === current) {
         setFailed(true);
@@ -143,22 +151,27 @@ export function useGenerationLeave(runRef: RefObject<GenerationRequest | null>, 
       titleId={titleId}
       descriptionId={descriptionId}
       onDismiss={stay}
+      recoverNativeClose
       returnFocusTo={intent.opener}
       className="sheet paper-shadow max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md space-y-4 overflow-y-auto rounded-lg p-6"
     >
       <h2 id={titleId} className="text-lg font-semibold">Leave Generator?</h2>
       <p id={descriptionId} className="text-sm text-muted">
-        Your flashcards are still being processed. Leaving this page will cancel the generation process, and any unsaved progress will be lost.
+        Your study guide is still being made. If you cancel, unfinished progress will be lost.
       </p>
-      {failed && <p role="alert" className="text-sm text-pencil">Could not confirm cancellation. Try again to leave this page.</p>}
+      {failed && <p role="alert" className="text-sm text-pencil">Could not confirm cancellation. The server may still finish and save this guide. Retry, stay here, or leave without confirmation. If your session expired, sign in again.</p>}
       {cancelling && <p role="status" className="text-sm text-muted">Cancelling generation…</p>}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <button type="button" data-initial-focus className="btn btn-secondary flex-1" onClick={stay} disabled={cancelling || failed}>
+        <button type="button" data-initial-focus className="btn btn-secondary flex-1" onClick={stay} disabled={cancelling}>
           Stay on page
         </button>
         <button type="button" className="btn btn-primary flex-1" onClick={cancel} aria-disabled={cancelling}>
-          Cancel generation and leave
+          {failed ? 'Retry cancellation' : 'Cancel generation and leave'}
         </button>
+        {failed && <button type="button" className="btn btn-secondary" onClick={() => {
+          stay();
+          intent.go();
+        }}>Leave without confirmation</button>}
       </div>
     </ModalDialog>
   ) : null;

@@ -111,7 +111,7 @@ export async function requestGuide(
   let outcome: { status: number; body: Record<string, unknown> };
   try {
     const { data } = await supabase.auth.getSession();
-    const res = await run.send(form, data.session?.access_token);
+    const res = await run.send(form, data.session?.access_token, data.session?.user?.id);
     run.signal.throwIfAborted();
     outcome = await readGeneration(
       res,

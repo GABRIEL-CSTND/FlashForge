@@ -9,7 +9,7 @@ declare
   sent_run uuid := gen_random_uuid();
   completed_run uuid := gen_random_uuid();
   history uuid;
-  log_id bigint;
+  v_log_id bigint;
   answer jsonb;
   payload jsonb := '{"success":true,"title":"QA Cells","study_type":"flashcard",
     "items":[{"question":"What is ATP?","answer":"Energy carrier"}],
@@ -17,8 +17,10 @@ declare
     "model":"fixture","duration_ms":50}';
 begin
   insert into auth.users (id, aud, role, email) values (student, 'authenticated', 'authenticated', student || '@qa.invalid');
-  update public.app_settings set value = '{"overall":1,"student":10,"anonymous":10}' where key = 'generation_limits';
-  update public.generation_logs set created_at = private.quota_window_start(1) - interval '1 day';
+  -- Use no guide cap and no provider cap for the fixture's backup model.
+  -- Existing logs, attempts and the main cutover hold stay intact.
+  update public.app_settings set value = '{"overall":null,"student":10}' where key = 'generation_limits';
+  update public.app_settings set value = value || '{"gemma-4-26b-a4b-it":null}' where key = 'provider_request_limits';
 
   perform public.advance_generation_run(ready_run, 'register', student, null);
   if (public.advance_generation_run(ready_run, 'cancel', null, 'other-ip')->>'status') <> 'missing' then
@@ -34,42 +36,43 @@ begin
 
   perform public.advance_generation_run(early_run, 'register', student, null);
   answer := public.advance_generation_run(early_run, 'start', student, null, 'student', 'flashcard');
-  log_id := (answer->'slot'->>'id')::bigint;
+  v_log_id := (answer->'slot'->>'id')::bigint;
   if answer->>'status' <> 'started' then raise exception 'initial start failed'; end if;
   if (public.advance_generation_run(early_run, 'start', student, null, 'student', 'flashcard')->>'status') <> 'running' then
     raise exception 'double submission started a second run';
   end if;
   perform public.advance_generation_run(early_run, 'cancel', student, null);
-  if (public.advance_generation_run(early_run, 'attempt', student, null, p_model => 'fixture')->>'status') <> 'cancelled'
-     or not exists (select from public.generation_logs g where g.id = log_id and g.success = false
+  if (public.advance_generation_run(early_run, 'attempt', student, null, p_model => 'gemma-4-26b-a4b-it')->>'status') <> 'cancelled'
+     or not exists (select from public.generation_logs g where g.id = v_log_id and g.success = false
                    and g.error_kind = 'cancelled' and g.requests = '{}'::jsonb) then
     raise exception 'cancel before provider did not release the reservation';
   end if;
 
   perform public.advance_generation_run(sent_run, 'register', student, null);
   answer := public.advance_generation_run(sent_run, 'start', student, null, 'student', 'flashcard');
-  log_id := (answer->'slot'->>'id')::bigint;
+  v_log_id := (answer->'slot'->>'id')::bigint;
   if answer->>'status' <> 'started' then raise exception 'unused reservation still counted'; end if;
-  if (public.advance_generation_run(sent_run, 'attempt', student, null, p_model => 'fixture')->>'status') <> 'claimed' then
+  if (public.advance_generation_run(sent_run, 'attempt', student, null, p_model => 'gemma-4-26b-a4b-it')->>'status') <> 'claimed' then
     raise exception 'dispatch was not claimed';
   end if;
   perform public.advance_generation_run(sent_run, 'cancel', student, null);
   if (public.advance_generation_run(sent_run, 'cancel', student, null)->>'status') <> 'cancelled'
-     or (public.advance_generation_run(sent_run, 'attempt', student, null, p_model => 'retry')->>'status') <> 'cancelled'
+     or (public.advance_generation_run(sent_run, 'attempt', student, null, p_model => 'gemini-3.5-flash-lite')->>'status') <> 'cancelled'
      or (public.advance_generation_run(sent_run, 'finish', student, null, p_result => payload)->>'status') <> 'cancelled'
-     or not exists (select from public.generation_logs g where g.id = log_id and g.success = false
-                    and g.error_kind = 'cancelled' and g.requests = '{"fixture":1}'::jsonb)
+     or not exists (select from public.generation_logs g where g.id = v_log_id and g.success = false
+                    and g.error_kind = 'cancelled' and g.requests = '{"gemma-4-26b-a4b-it":1}'::jsonb)
      or exists (select from public.guide_history where user_id = student) then
     raise exception 'cancel after dispatch lost usage or published a stale result';
   end if;
-  if (public.start_generation(null, null, 'another-ip', 'flashcard')->>'reason') <> 'overall' then
-    raise exception 'cancellation incorrectly refunded a dispatched attempt';
+  if to_regclass('private.provider_attempts') is not null then
+    if not exists (select from private.provider_attempts a where a.log_id = v_log_id and a.model = 'gemma-4-26b-a4b-it') then
+      raise exception 'cancellation incorrectly refunded a dispatched attempt';
+    end if;
   end if;
 
-  update public.app_settings set value = value || '{"overall":2}' where key = 'generation_limits';
   perform public.advance_generation_run(completed_run, 'register', student, null);
   perform public.advance_generation_run(completed_run, 'start', student, null, 'student', 'flashcard');
-  perform public.advance_generation_run(completed_run, 'attempt', student, null, p_model => 'fixture');
+  perform public.advance_generation_run(completed_run, 'attempt', student, null, p_model => 'gemma-4-26b-a4b-it');
   answer := public.advance_generation_run(completed_run, 'finish', student, null, p_result => payload);
   history := (answer->>'history_id')::uuid;
   if answer->>'status' <> 'finished'

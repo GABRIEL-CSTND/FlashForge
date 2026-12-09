@@ -47,6 +47,7 @@ interface GeneratedResult {
   title: string;
   // Null for pasted notes (#70).
   sourceFilename: string | null;
+  storageNotice?: 'history' | 'source';
   // Credit for a web page or a topic's Wikipedia article (#79).
   source?: { name: string; url: string } | null;
   studyType: StudyType;
@@ -272,7 +273,7 @@ export default function UploadPage() {
       // generated it. Generating still works signed out.
       const { data: sessionData } = await supabase.auth.getSession();
       if (!isCurrent()) return;
-      const res = await run.send(formData, sessionData.session?.access_token);
+      const res = await run.send(formData, sessionData.session?.access_token, sessionData.session?.user?.id);
       if (!isCurrent()) return;
       // The answer arrives step by step, so this keeps going until the guide is ready.
       // The first cards come along the way, so they can be studied while it does.
@@ -329,7 +330,9 @@ export default function UploadPage() {
       }
       fail(
         unreachable
-          ? 'Could not reach the server. Check your connection and try again.'
+          ? user
+            ? 'Connection lost. Your guide may still appear in History when you reconnect.'
+            : 'Could not reach the server. Check your connection and try again.'
           : generateErrorText(outcome.status, outcome.body)
       );
       return;
@@ -451,6 +454,13 @@ export default function UploadPage() {
     ) : (
       <div className="text-center space-y-2">
         {file && <SourceFileViewer source={file} />}
+        {result?.storageNotice && (
+          <p role="status" className="text-xs text-pencil">
+            {result.storageNotice === 'source'
+              ? 'Your guide is ready. Its original file could not be kept because source storage is full.'
+              : 'Your guide is ready. It could not be added to History, but you can still save it here.'}
+          </p>
+        )}
         {cutShort && (
           <p className="text-xs text-pencil">
             We couldn&apos;t write the rest of your cards, so this deck has {deck.items.length}.

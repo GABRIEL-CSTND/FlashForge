@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CARD_LIMITS, normalizeChoice, toTrueFalse, TRUE_FALSE_OPTIONS } from '@/lib/card-rules';
+import { ProviderBudgetReached } from '@/lib/generation-limits';
 import { MAX_SOURCE_CHARS } from '@/lib/sources';
 import { createSourceChecker, sampleText, type SourceUnits } from '@/lib/source-quotes';
 import {
@@ -600,6 +601,7 @@ async function callModel(
       onItem ? `${API_BASE}/${model}:streamGenerateContent?alt=sse` : `${API_BASE}/${model}:generateContent`,
       {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body,
         signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
@@ -676,7 +678,7 @@ export async function generateStudyItems(
     // Called before each request to a model, retries and fallbacks included,
     // so callers can count what uses up the quota (#62).
     onRequest?: (model: string) => void;
-    beforeRequest?: (model: string) => Promise<void>;
+    beforeRequest: (model: string) => Promise<void>;
     signal?: AbortSignal;
     // A photo to read instead of `sourceText` (#72).
     attachment?: Attachment;
@@ -692,7 +694,7 @@ export async function generateStudyItems(
     // in, and only for a Gemini model, which can stream. The list a successful
     // request ends with starts with the cards sent here.
     onCards?: (items: GeneratedItem[]) => void;
-  } = {}
+  }
 ): Promise<{ items: GeneratedItem[]; model: string }> {
   signal?.throwIfAborted();
   const apiKey = process.env.GEMINI_API_KEY;
@@ -752,7 +754,7 @@ ${sampledText}
 
   const extraCards = Math.max(0, count - LONG_GENERATION_THRESHOLD);
   const deadline = Date.now() + TOTAL_BUDGET_MS + extraCards * 2_500;
-  let lastError: GeminiError | undefined;
+  let lastError: GeminiError | ProviderBudgetReached | undefined;
 
   const minValid = minValidItems(count);
   const incremental = !!onCards && (studyType === 'flashcard' || studyType === 'multiple_choice');
@@ -769,6 +771,7 @@ ${sampledText}
 
       const startedAt = Date.now();
       let shown = 0;
+      let dispatchCommitted = false;
       try {
         // Each card's quote is checked against the real text, so one is only shown
         // when it is really in the document. A photo has no text to check against,
@@ -784,7 +787,8 @@ ${sampledText}
         const streaming = incremental && family === 'gemini';
 
         signal?.throwIfAborted();
-        if (beforeRequest) await beforeRequest(model);
+        await beforeRequest(model);
+        dispatchCommitted = true;
         signal?.throwIfAborted();
         onRequest?.(model);
         const { items: rawItems, outputTokens } = await callModel(
@@ -836,7 +840,11 @@ ${sampledText}
         return { items, model };
       } catch (err) {
         signal?.throwIfAborted();
-        if (err instanceof Error && err.name === 'AbortError') throw err;
+        if (err instanceof ProviderBudgetReached) {
+          lastError = err;
+          break;
+        }
+        if (!dispatchCommitted || (err instanceof Error && err.name === 'AbortError')) throw err;
         if (shown > 0) previewOpen = false;
 
         const error =

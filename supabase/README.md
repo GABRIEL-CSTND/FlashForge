@@ -55,6 +55,7 @@ soon as it's applied.
 | `20261207000100_admin_activity_email.sql` | #182 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, before the app was deployed. Admin email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
 | `20261208000100_teacher_activity_notifications.sql` | #183 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, after the admin migration. Teacher email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
 | `20261208000200_generation_run_cancellation.sql` | #188 | Pending. Apply before deploying the Generator cancellation UI and API |
+| `20261208000300_provider_dispatch_budget.sql` | #188 | Pending. Drain all old generators before applying. See the rollout procedure below. |
 
 Add a row here whenever you apply a new migration.
 
@@ -113,3 +114,7 @@ npx supabase db query --linked --project-ref <ref> -f supabase/migrations/<file>
    its expected value.
 6. When writing a check, run `set_config('request.jwt.claims', '{}', true)` before
    acting as `anon`. Otherwise `auth.uid()` is still the last simulated user.
+
+## Generator dispatch rollout (#188)
+
+Follow the [release checklist](../docs/RELEASE_CHECKLIST.md#generator-cancellation-188) before new Generator code reaches a deployed environment. Apply the lifecycle migration then the provider budget migration. The briefly held main-model budget, model-specific settings and durable ledger are described in [Architecture](../docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). Both migrations are pending.

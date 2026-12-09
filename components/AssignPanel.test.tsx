@@ -49,10 +49,6 @@ beforeAll(() => {
     showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
   });
-  Object.defineProperty(HTMLElement.prototype, 'checkVisibility', {
-    configurable: true,
-    value: () => true,
-  });
 });
 afterAll(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
@@ -159,7 +155,13 @@ describe('AssignPanel', () => {
     expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
   });
 
-  it('focuses Close and wraps in both directions across enabled controls', async () => {
+  it.each([false, true])('wraps across visible enabled controls (checkVisibility available: %s)', async (native) => {
+    // jsdom has no layout. Supply geometry only for the missing API case.
+    const layout = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+      () => [new DOMRect()] as unknown as DOMRectList,
+    );
+    const visibility = vi.fn(() => true);
+    if (native) Object.defineProperty(HTMLElement.prototype, 'checkVisibility', { configurable: true, value: visibility });
     panel();
     const dialog = screen.getByRole('dialog', { name: 'Assign to class' });
     const close = screen.getByRole('button', { name: 'Close' });
@@ -168,10 +170,16 @@ describe('AssignPanel', () => {
 
     await screen.findByRole('checkbox', { name: /Bio 101/ });
     const category = screen.getByLabelText('Category');
+    const tail = document.createElement('div');
+    tail.innerHTML = '<button hidden>Hidden</button><span inert><button>Inert</button></span><button disabled>Disabled</button><input type="hidden">';
+    dialog.append(tail);
     expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false);
     expect(document.activeElement).toBe(category);
     expect(fireEvent.keyDown(category, { key: 'Tab', shiftKey: true })).toBe(false);
     expect(document.activeElement).toBe(close);
+    if (native) expect(visibility).toHaveBeenCalledWith({ checkVisibilityCSS: true });
+    layout.mockRestore();
+    Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility');
   });
 
   it('restores the opener after dismissing and discards unsubmitted selections', async () => {
