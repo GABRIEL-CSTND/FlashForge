@@ -123,9 +123,11 @@ export default function FlashcardDesk({
   // Bumped on every restart and every new pass, so typed cards and Match
   // rounds start fresh.
   const [run, setRun] = useState(0);
+  const [focusMatch, setFocusMatch] = useState(false);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const doneRef = useRef<HTMLElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
+  const flipButtonRef = useRef<HTMLButtonElement | null>(null);
   const viewButtonRefs = useRef<Partial<Record<Pile, HTMLButtonElement | null>>>({});
   const doneId = useId();
 
@@ -263,6 +265,7 @@ export default function FlashcardDesk({
     setBackSeen(false);
     setChecked(null);
     setDraft('');
+    setFocusMatch(mode === 'match');
     setRun((r) => r + 1);
   };
 
@@ -326,6 +329,7 @@ export default function FlashcardDesk({
     setBackSeen(false);
     setChecked(null);
     setDraft('');
+    setFocusMatch(false);
     setRun((r) => r + 1);
   };
 
@@ -438,6 +442,18 @@ export default function FlashcardDesk({
     );
   };
 
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (mode !== 'flip') return;
+    const target = e.target as HTMLElement;
+    if (target.closest('a, button, input, textarea, select')) return;
+    const scrollBox = target.closest('.overflow-y-auto');
+    if (scrollBox instanceof HTMLElement && e.clientX - scrollBox.getBoundingClientRect().left > scrollBox.clientWidth) return;
+    const selection = window.getSelection?.();
+    if (selection && selection.type === 'Range' && selection.toString().length > 0) return;
+    flipButtonRef.current?.focus({ preventScroll: true });
+    flip();
+  };
+
   // Every card, drawn where it lies. Only the card in the middle is there for
   // screen readers; the rest are paper on the desk.
   const cardLayer = (
@@ -453,6 +469,7 @@ export default function FlashcardDesk({
           <div
             key={i}
             aria-hidden={isCurrent ? undefined : true}
+            onClick={isCurrent && mode === 'flip' ? handleCardClick : undefined}
             className={`desk-card absolute left-0 top-0 ${settled ? 'is-settled' : ''} ${isCurrent ? (lifted ? 'is-lifted' : 'is-up') : ''}`}
             style={{
               width: size.w,
@@ -460,7 +477,8 @@ export default function FlashcardDesk({
               transform: spot ? spotTransform(spot, size) : undefined,
               zIndex: z,
               opacity: spot && shown ? 1 : 0,
-              pointerEvents: isCurrent && mode === 'type' ? 'auto' : 'none',
+              pointerEvents: isCurrent && (mode === 'type' || mode === 'flip') ? 'auto' : 'none',
+              cursor: isCurrent && mode === 'flip' ? 'pointer' : undefined,
               willChange: isCurrent || isFlying ? 'transform' : undefined,
             }}
           >
@@ -638,10 +656,14 @@ export default function FlashcardDesk({
       onDone={finishRound}
       kind={kind}
       quoteLabel={quoteLabel}
+      autoFocus={focusMatch}
     />
   ) : mode === 'flip' ? (
     <button
-      ref={slot('card')}
+      ref={(el) => {
+        flipButtonRef.current = el;
+        slot('card')(el);
+      }}
       type="button"
       onClick={flip}
       onKeyDown={onDeskKey}

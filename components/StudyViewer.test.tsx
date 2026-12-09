@@ -1281,3 +1281,43 @@ describe('streaming & empty-deck guards (#204)', () => {
     expect(screen.queryByText(/NaN/)).toBeNull();
   });
 });
+
+describe('Flip scrolling and Match missed-card focus (#205)', () => {
+  it('enables pointer events on the current card in Flip mode so text scrolls and clicking the card flips and focuses the flip button', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    const clueText = screen.getByText('Fluid inside the chloroplast');
+    const deskCard = clueText.closest('.desk-card') as HTMLElement;
+    expect(deskCard.style.pointerEvents).toBe('auto');
+
+    // Selecting text does not flip the card.
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      type: 'Range',
+      toString: () => 'Fluid',
+    } as unknown as Selection);
+    fireEvent.click(clueText);
+    expect(screen.getByRole('button', { name: 'Flip the card' })).toBeTruthy();
+
+    // Regular click on the card face flips it and moves focus to the flip button.
+    vi.restoreAllMocks();
+    fireEvent.click(clueText);
+    const flipBack = screen.getByRole('button', { name: 'Flip back' });
+    expect(flipBack).toBeTruthy();
+    expect(document.activeElement).toBe(flipBack);
+  });
+
+  it('moves focus into MatchBoard when starting Missed-it practice from Match mode', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS.slice(0, 2)} />);
+    click('Match');
+    // Pair both cards wrong so both go to Missed it.
+    pair('Fluid inside the chloroplast', 'RuBisCO');
+    pair('Enzyme that fixes CO2', 'Stroma');
+    click('Submit Answers');
+    click('See results →');
+
+    click('Study the 2 missed cards again');
+    const clues = screen.getByRole('list', { name: 'Clues' });
+    const firstSlip = within(clues).getAllByRole('button')[0];
+    expect(document.activeElement).toBe(firstSlip);
+  });
+});
