@@ -15,13 +15,15 @@ export type PdfPlan = { kind: 'pages'; pages: string[] } | { kind: 'file' } | { 
 const problem = (message: string): PdfPlan => ({ kind: 'problem', message });
 const MB = MAX_UPLOAD_BYTES / 1024 / 1024;
 
-export async function planPdfUpload(file: File, onProgress?: (done: number, total: number) => void): Promise<PdfPlan> {
+export async function planPdfUpload(file: File, onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfPlan> {
   const canSendFile = file.size <= MAX_UPLOAD_BYTES;
 
   let pages: string[];
   try {
-    pages = await readPdfPages(file, onProgress);
+    pages = await readPdfPages(file, onProgress, signal);
+    signal?.throwIfAborted();
   } catch (err) {
+    signal?.throwIfAborted();
     if (err instanceof PdfReadError && err.reason === 'password') {
       return problem('This PDF is password protected. Remove the password and try again.');
     }

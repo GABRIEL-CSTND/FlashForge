@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import Link from 'next/link';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }) }));
 vi.mock('@/lib/supabase', () => ({
@@ -33,17 +34,24 @@ import UploadPage from '@/app/page';
 import { planPdfUpload } from '@/lib/prepare-pdf';
 import { encodeEvent, PROGRESS_MIME, type ProgressEvent } from '@/lib/generation-progress';
 
+import { withGenerationRun } from '@/test-utils/generation-fetch';
+
+Object.defineProperties(HTMLDialogElement.prototype, {
+  showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+  close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+});
+
 // What the page sent to /api/generate, as plain fields.
 let sentForms: Record<string, string>[];
+const upload = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
 
 beforeEach(() => {
   sentForms = [];
   auth.user = null;
   pdf.plan = null;
   vi.mocked(planPdfUpload).mockClear();
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (_url: string, init: RequestInit) => {
+  upload.mockReset();
+  upload.mockImplementation(async (_url, init) => {
       const form = init.body as FormData;
       sentForms.push(
         Object.fromEntries([...form.entries()].map(([k, v]) => [k, typeof v === 'string' ? v : `file:${v.name}`]))
@@ -57,8 +65,8 @@ beforeEach(() => {
         }),
         { status: 200 }
       );
-    })
-  );
+  });
+  vi.stubGlobal('fetch', withGenerationRun(upload));
 });
 
 afterEach(() => {
@@ -82,6 +90,57 @@ function chooseFile() {
   const input = document.getElementById('file-input') as HTMLInputElement;
   fireEvent.change(input, { target: { files: [new File(['Photosynthesis notes'], 'notes.txt', { type: 'text/plain' })] } });
 }
+
+describe('leaving during generation', () => {
+  function startHeldPdf() {
+    let resolve!: (plan: PdfPlan) => void;
+    pdf.plan = () => new Promise((done) => { resolve = done; });
+    const nav = vi.fn();
+    const onClick = (event: { preventDefault: () => void }) => {
+      event.preventDefault();
+      nav();
+    };
+    render(<><Link href="/guide" onClick={onClick}>Guide</Link><Link href="/history" onClick={onClick}>History</Link><UploadPage /></>);
+    fireEvent.change(document.getElementById('file-input')!, {
+      target: { files: [new File(['%PDF'], 'large.pdf', { type: 'application/pdf' })] },
+    });
+    make();
+    return { nav, release: () => resolve({ kind: 'pages', pages: ['A synthetic lecture about cells.'] }) };
+  }
+
+  it('keeps one PDF run on Escape and restores focus to the link', async () => {
+    const { nav, release } = startHeldPdf();
+    const guide = screen.getByRole('link', { name: 'Guide' });
+    fireEvent.click(guide);
+    const dialog = screen.getByRole('dialog', { name: 'Leave Generator?' });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Stay on page' }));
+    fireEvent(dialog, new Event('cancel', { cancelable: true }));
+    expect(document.activeElement).toBe(guide);
+    expect(nav).not.toHaveBeenCalled();
+
+    await act(async () => release());
+    expect(sentForms).toHaveLength(1);
+    fireEvent.click(guide);
+    expect(nav).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('cancels before upload, replays the first link once and ignores the late PDF', async () => {
+    const { nav, release } = startHeldPdf();
+    fireEvent.click(screen.getByRole('link', { name: 'Guide' }));
+    fireEvent.click(screen.getByRole('link', { name: 'History' }));
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel generation and leave' }));
+    await waitFor(() => expect(nav).toHaveBeenCalledTimes(1));
+
+    await act(async () => release());
+    expect(sentForms).toHaveLength(0);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    chooseFile();
+    make();
+    await waitFor(() => expect(sentForms).toHaveLength(1));
+  });
+});
 
 describe('upload page options', () => {
   it('starts with 10 medium flashcards', () => {
@@ -198,7 +257,7 @@ describe('upload page options', () => {
     expect(screen.getByText('Type a topic, like “Photosynthesis”.')).toBeTruthy();
     expect(sentForms).toEqual([]);
 
-    vi.mocked(fetch).mockImplementationOnce(async (_url, init) => {
+    upload.mockImplementationOnce(async (_url, init) => {
       sentForms.push(Object.fromEntries([...(init!.body as FormData).entries()].map(([k, v]) => [k, String(v)])));
       return new Response(
         JSON.stringify({
@@ -312,7 +371,7 @@ describe('progress while generating', () => {
       },
     });
     const fetchMock = vi.fn(async () => new Response(stream, { status: 200, headers: { 'Content-Type': PROGRESS_MIME } }));
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', withGenerationRun(fetchMock));
     return {
       fetchMock,
       send: (event: ProgressEvent) => controller.enqueue(encoder.encode(encodeEvent(event))),
@@ -439,6 +498,55 @@ describe('progress while generating', () => {
     expect(screen.getByRole('button', { name: 'Save this study guide' })).toBeTruthy();
   });
 
+  it.each(['Stay on page', 'Leave without confirmation', 'Retry cancellation'])('recovers the dialog after a failed cancellation with %s', async (action) => {
+    const server = serverYouControl();
+    render(<UploadPage />);
+    chooseFile();
+    make();
+    server.send(cardsSoFar(1));
+    await screen.findByText(CARD_LIST[0].question);
+    fireEvent.click(screen.getByRole('button', { name: '← Exit' }));
+    const commands = vi.fn().mockResolvedValueOnce(Response.json({}, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ status: 'cancelled', dispatch: 'committed' }));
+    vi.stubGlobal('fetch', commands);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel generation and leave' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('may still finish');
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(commands).toHaveBeenCalledTimes(action === 'Retry cancellation' ? 2 : 1);
+    server.end();
+  });
+
+  it('keeps focus recoverable after repeated Escape and a native close during a failed cancel', async () => {
+    const server = serverYouControl();
+    render(<UploadPage />);
+    chooseFile();
+    make();
+    server.send(cardsSoFar(1));
+    await screen.findByText(CARD_LIST[0].question);
+    const opener = screen.getByRole('button', { name: '← Exit' });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = screen.getByRole('dialog') as HTMLDialogElement;
+    let finish!: (response: Response) => void;
+    const command = vi.fn(() => new Promise<Response>(resolve => { finish = resolve; }));
+    vi.stubGlobal('fetch', command);
+    const leave = screen.getByRole('button', { name: 'Cancel generation and leave' });
+    fireEvent.click(leave);
+    fireEvent.click(leave);
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.keyDown(dialog, { key: 'Escape', repeat: true });
+    dialog.close();
+    fireEvent(dialog, new Event('close'));
+    expect(dialog.open).toBe(true);
+    expect(command).toHaveBeenCalledTimes(1);
+    finish(Response.json({}, { status: 403 }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    server.end();
+  });
+
   it('stops a deck still being written when the student leaves it (#94)', async () => {
     const server = serverYouControl();
     vi.stubGlobal('confirm', vi.fn(() => true));
@@ -449,6 +557,7 @@ describe('progress while generating', () => {
     await screen.findByText(CARD_LIST[0].question);
 
     fireEvent.click(screen.getByRole('button', { name: '← Exit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel generation and leave' }));
     const init = (server.fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1];
     expect(init.signal?.aborted).toBe(true);
     expect(await screen.findByRole('button', { name: 'Make my deck' })).toBeTruthy();
