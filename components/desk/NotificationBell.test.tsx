@@ -384,6 +384,40 @@ it('shows a teacher the student activity for their class with an unread badge an
   expect(state.teacherInbox[0].read_at).toBeTruthy();
 });
 
+it('aligns ActivityNotificationBell to the right and clamps horizontally within the viewport (#197)', async () => {
+  state.profile = { role: 'admin', roleChosenAt: '2026-10-20', displayName: 'Admin' };
+  const originalInnerWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 640 });
+  let rightEdge = 780;
+  const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute('role') === 'region') {
+      return { x: rightEdge - 384, y: 80, left: rightEdge - 384, top: 80, right: rightEdge, bottom: 280, width: 384, height: 200, toJSON: () => ({}) } as DOMRect;
+    }
+    return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+
+  try {
+    render(<CardBox />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Admin notifications' }));
+    const panel = screen.getByRole('region', { name: 'Admin notifications' });
+    expect(panel.className).toContain('sm:left-0');
+    expect(panel.className).toContain('sm:top-[calc(100%+10px)]');
+    expect(panel.className).toContain('sm:max-w-[calc(100vw-2rem)]');
+    expect(panel.className).not.toContain('sm:right-0');
+    // 640 - 16 - 780 = -156px
+    expect(panel.style.transform).toBe('translateX(-156px)');
+
+    // Resize to desktop where panel fits within viewport without shifting.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+    rightEdge = 560;
+    fireEvent(window, new Event('resize'));
+    expect(panel.style.transform).toBe('');
+  } finally {
+    rectSpy.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
+  }
+});
+
 describe('student-notifications helpers (#110)', () => {
   it('formats relative and calendar timestamps cleanly', () => {
     const now = new Date('2026-11-28T12:00:00Z');

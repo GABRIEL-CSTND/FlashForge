@@ -27,6 +27,10 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **ActivityNotificationBell popover clipping (#197).** Aligned the admin and teacher
+  notification bell popover to open to the right (`sm:left-0` and `sm:top-[calc(100%+10px)]`,
+  matching `NotificationBell`) with `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport
+  clamping so the panel stays inside the viewport across mobile, tablet, and desktop widths.
 - **NotesSheet focus ring and drag-leave highlight (#209).** Added a `:focus-visible`
   inset brass ring on `.notes-sheet` for keyboard users and guarded `onDragLeave` so
   dragging a file over child elements no longer flickers the drop highlight off.
