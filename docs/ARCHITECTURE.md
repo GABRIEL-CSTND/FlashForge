@@ -1683,8 +1683,10 @@ to making a deck.
   Someone with many Google accounts could guess faster. With about 887 million possible
   codes, that's still impractical, and #63 will add wider rate limits.
 - **Open dependency advisories** (`npm audit`, 2026-11-30):
-  - **`next` and `eslint-config-next` are on 16.4.6** (#127), which resolves all 17
-    published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`).
+  - **`next` and `eslint-config-next` are on 16.5.1** (#127, #194), which resolves all 17
+    published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`)
+    and handles Chrome's hidden-document `ViewTransition` skip reason without reporting a
+    recoverable error.
   - **Dependabot alerts and security updates are on (#135).** New advisories show up in
     the repository's Security tab, and Dependabot opens a pull request into `dev` when
     there's a fix. Its first ones patched `brace-expansion`, `minimatch` and
