@@ -36,19 +36,25 @@ export default function SlipMenu<T extends string | number>({
   disabled?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const [flippedDown, setFlippedDown] = useState(false);
   const wordRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLSpanElement>(null);
   const menuId = useId();
+
+  const closeMenu = () => {
+    setOpen(false);
+    setFlippedDown(false);
+  };
 
   useEffect(() => {
     if (!open) return;
     const onPointer = (e: PointerEvent) => {
       const target = e.target as Node;
-      if (!menuRef.current?.contains(target) && !wordRef.current?.contains(target)) setOpen(false);
+      if (!menuRef.current?.contains(target) && !wordRef.current?.contains(target)) closeMenu();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      setOpen(false);
+      closeMenu();
       wordRef.current?.focus();
     };
     document.addEventListener('pointerdown', onPointer);
@@ -62,46 +68,69 @@ export default function SlipMenu<T extends string | number>({
     };
   }, [open]);
 
-  // Keep the slips in reach near the edges of the screen.
+  // Keep the slips in reach near the edges of the screen, flipping downward
+  // when there is more room below and scrolling cleanly on short viewports.
   useLayoutEffect(() => {
     const menu = menuRef.current;
     const word = wordRef.current;
     if (!open || !menu || !word) return;
-    menu.style.marginLeft = '';
-    const box = menu.getBoundingClientRect();
-    const margin = 8;
-    const shift = box.left < margin ? margin - box.left : box.right > window.innerWidth - margin ? window.innerWidth - margin - box.right : 0;
-    if (shift) menu.style.marginLeft = `${Math.round(shift)}px`;
-    if (box.top < margin) {
+
+    const place = () => {
+      menu.style.marginLeft = '';
+      menu.style.maxHeight = '';
+      menu.style.overflowX = '';
+      menu.style.overflowY = '';
+
+      const margin = 8;
+      const box = menu.getBoundingClientRect();
+      const shift = box.left < margin ? margin - box.left : box.right > window.innerWidth - margin ? window.innerWidth - margin - box.right : 0;
+      if (shift) menu.style.marginLeft = `${Math.round(shift)}px`;
+
       const trigger = word.getBoundingClientRect();
-      const roomAbove = box.bottom - margin;
-      const roomBelow = window.innerHeight - trigger.bottom - 10 - margin;
-      if (roomBelow > roomAbove) {
-        menu.style.bottom = 'auto';
-        menu.style.top = 'calc(100% + 10px)';
+      const roomAbove = Math.max(0, trigger.top - 10 - margin);
+      const roomBelow = Math.max(0, window.innerHeight - trigger.bottom - 10 - margin);
+      const shouldFlip = box.height > roomAbove && roomBelow > roomAbove;
+
+      if (shouldFlip !== flippedDown) {
+        setFlippedDown(shouldFlip);
+        return;
       }
-      const room = Math.max(roomAbove, roomBelow);
+
+      const room = shouldFlip ? roomBelow : roomAbove;
       if (box.height > room) {
         menu.style.maxHeight = `${Math.max(0, Math.floor(room))}px`;
+        menu.style.overflowX = 'hidden';
         menu.style.overflowY = 'auto';
       }
-    }
-  }, [open]);
+    };
+
+    place();
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      menu.style.marginLeft = '';
+      menu.style.maxHeight = '';
+      menu.style.overflowX = '';
+      menu.style.overflowY = '';
+    };
+  }, [open, flippedDown, options.length]);
 
   const pick = (next: T) => {
     onChange(next);
-    setOpen(false);
+    closeMenu();
     wordRef.current?.focus();
   };
 
-  // The slips fan out upwards, so ↑ moves away from the word and ↓ back.
+  // The slips fan out upward by default (↑ away from the word, ↓ back), and
+  // flip to natural top-to-bottom order when opening downward.
   const onMenuKey = (e: React.KeyboardEvent) => {
     if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
     const slips = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button[aria-pressed]') ?? [])];
     const at = slips.indexOf(document.activeElement as HTMLButtonElement);
     if (at === -1) return;
     e.preventDefault();
-    const next = e.key === 'ArrowUp' ? Math.min(slips.length - 1, at + 1) : Math.max(0, at - 1);
+    const step = (e.key === 'ArrowUp' ? 1 : -1) * (flippedDown ? -1 : 1);
+    const next = Math.max(0, Math.min(slips.length - 1, at + step));
     slips[next]?.focus();
   };
 
@@ -110,7 +139,7 @@ export default function SlipMenu<T extends string | number>({
       <button
         ref={wordRef}
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => (open ? closeMenu() : setOpen(true))}
         disabled={disabled}
         aria-label={`${name}: ${word}`}
         aria-haspopup="true"
@@ -127,7 +156,9 @@ export default function SlipMenu<T extends string | number>({
           role="group"
           aria-label={name}
           onKeyDown={onMenuKey}
-          className="absolute bottom-[calc(100%+10px)] left-1/2 z-40 flex w-60 -translate-x-1/2 flex-col-reverse gap-1.5 font-sans text-[15px] font-normal leading-snug tracking-normal"
+          className={`slip-menu absolute left-1/2 z-40 flex w-64 -translate-x-1/2 gap-1.5 px-2 py-1.5 font-sans text-[15px] font-normal leading-snug tracking-normal ${
+            flippedDown ? 'top-[calc(100%+10px)] flex-col' : 'bottom-[calc(100%+10px)] flex-col-reverse'
+          }`}
         >
           {options.map((option, i) => (
             <button

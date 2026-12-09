@@ -74,6 +74,7 @@ vi.mock('@/lib/supabase', () => ({
 
 import CardBox from '@/components/desk/CardBox';
 import NotificationBell from '@/components/desk/NotificationBell';
+import { apiFetch } from '@/lib/api-client';
 import {
   buildStudentNotifications,
   clearNotificationMemoryForTests,
@@ -382,6 +383,132 @@ it('shows a teacher the student activity for their class with an unread badge an
   fireEvent.click(within(panel).getByRole('button', { name: 'Mark all as read' }));
   await screen.findByRole('button', { name: 'Teacher notifications' });
   expect(state.teacherInbox[0].read_at).toBeTruthy();
+});
+
+it('clamps NotificationBell within the viewport, shows a retryable error state, and ignores stale responses (#203)', async () => {
+  const originalInnerWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 640 });
+  let rightEdge = 790;
+  const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute('role') === 'region') {
+      return { x: rightEdge - 384, y: 80, left: rightEdge - 384, top: 80, right: rightEdge, bottom: 280, width: 384, height: 200, toJSON: () => ({}) } as DOMRect;
+    }
+    return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+
+  try {
+    // Both initial mount fetch and click-open fetch fail -> should show error + Try again, not "No teacher posts yet"
+    state.classes = [];
+    const defaultImpl = vi.mocked(apiFetch).getMockImplementation()!;
+    vi.mocked(apiFetch).mockRejectedValue(new Error('offline'));
+    const view = render(<NotificationBell />);
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications' }));
+    const panel = screen.getByRole('region', { name: 'New from your teachers' });
+    expect(panel.className).toContain('sm:max-w-[calc(100vw-2rem)]');
+    expect(panel.style.transform).toBe('translateX(-166px)');
+
+    expect(await within(panel).findByText(/Could not refresh notifications/)).toBeTruthy();
+    expect(within(panel).queryByText(/No teacher posts yet/)).toBeNull();
+
+    // Restore implementation and retry
+    vi.mocked(apiFetch).mockImplementation(defaultImpl);
+    state.classes = [
+      {
+        id: 'c1',
+        name: 'Biology',
+        teacherName: 'Ms. Cruz',
+        assignments: [
+          {
+            id: 'a1',
+            setId: 's1',
+            setTitle: 'Cell Organelles',
+            studyType: 'flashcard',
+            category: 'assignment',
+            createdAt: '2026-12-08T10:00:00Z',
+          },
+        ],
+        files: [],
+      },
+    ];
+    fireEvent.click(within(panel).getByRole('button', { name: 'Try again' }));
+    expect(await within(panel).findByText('Cell Organelles')).toBeTruthy();
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+    rightEdge = 560;
+    fireEvent(window, new Event('resize'));
+    expect(panel.style.transform).toBe('');
+
+    // Stale in-flight response for previous user must not overwrite new user's list
+    let resolveStale!: (v: { ok: boolean; status: number; data: Record<string, unknown> }) => void;
+    vi.mocked(apiFetch).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveStale = resolve; })
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications (1 unread)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Notifications (1 unread)' }));
+
+    state.user = { id: 'stu-2', email: 'student2@example.com' };
+    state.classes = [];
+    view.rerender(<NotificationBell />);
+    expect(await screen.findByText(/No teacher posts yet/)).toBeTruthy();
+
+    await act(async () => {
+      resolveStale({
+        ok: true,
+        status: 200,
+        data: {
+          classes: [
+            {
+              id: 'c-old',
+              name: 'Old Class',
+              teacherName: null,
+              assignments: [
+                { id: 'old-1', setId: 's-old', setTitle: 'Stale Quiz', studyType: 'quiz', category: 'quiz', createdAt: '2026-12-08T09:00:00Z' },
+              ],
+              files: [],
+            },
+          ],
+        },
+      });
+    });
+    expect(screen.queryByText('Stale Quiz')).toBeNull();
+  } finally {
+    rectSpy.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
+  }
+});
+
+it('aligns ActivityNotificationBell to the right and clamps horizontally within the viewport (#197)', async () => {
+  state.profile = { role: 'admin', roleChosenAt: '2026-10-20', displayName: 'Admin' };
+  const originalInnerWidth = window.innerWidth;
+  Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 640 });
+  let rightEdge = 780;
+  const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute('role') === 'region') {
+      return { x: rightEdge - 384, y: 80, left: rightEdge - 384, top: 80, right: rightEdge, bottom: 280, width: 384, height: 200, toJSON: () => ({}) } as DOMRect;
+    }
+    return { x: 0, y: 0, left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0, toJSON: () => ({}) } as DOMRect;
+  });
+
+  try {
+    render(<CardBox />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Admin notifications' }));
+    const panel = screen.getByRole('region', { name: 'Admin notifications' });
+    expect(panel.className).toContain('sm:left-0');
+    expect(panel.className).toContain('sm:top-[calc(100%+10px)]');
+    expect(panel.className).toContain('sm:max-w-[calc(100vw-2rem)]');
+    expect(panel.className).not.toContain('sm:right-0');
+    // 640 - 16 - 780 = -156px
+    expect(panel.style.transform).toBe('translateX(-156px)');
+
+    // Resize to desktop where panel fits within viewport without shifting.
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1280 });
+    rightEdge = 560;
+    fireEvent(window, new Event('resize'));
+    expect(panel.style.transform).toBe('');
+  } finally {
+    rectSpy.mockRestore();
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: originalInnerWidth });
+  }
 });
 
 describe('student-notifications helpers (#110)', () => {

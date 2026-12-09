@@ -22,6 +22,7 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/components/ProfileProvider', () => ({ useProfile: () => ({ profile: null }) }));
 
 import UploadPage from '@/app/page';
+import { withGenerationRun } from '@/test-utils/generation-fetch';
 
 const GUIDE = {
   title: 'notes',
@@ -44,7 +45,7 @@ beforeEach(() => {
   vi.stubGlobal('confirm', vi.fn(() => true));
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string, init: RequestInit) => {
+    withGenerationRun(async (url: string, init: RequestInit) => {
       if (url === '/api/save-set') {
         saves.push(JSON.parse(init.body as string));
         return saveFails

@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api-client';
 import { formatNotificationTime } from '@/lib/student-notifications';
 import { BellIcon } from './NotificationBell';
@@ -118,6 +118,29 @@ export default function ActivityNotificationBell({ role }: { role: 'admin' | 'te
     }
   };
 
+  useLayoutEffect(() => {
+    const el = panel.current;
+    if (!open || !el) return;
+    const place = () => {
+      el.style.transform = '';
+      const margin = 16;
+      const box = el.getBoundingClientRect();
+      const shift =
+        box.right > window.innerWidth - margin
+          ? window.innerWidth - margin - box.right
+          : box.left < margin
+            ? margin - box.left
+            : 0;
+      if (shift) el.style.transform = `translateX(${Math.round(shift)}px)`;
+    };
+    place();
+    window.addEventListener('resize', place);
+    return () => {
+      window.removeEventListener('resize', place);
+      el.style.transform = '';
+    };
+  }, [open]);
+
   const unread = notifications?.filter((item) => !item.read_at) ?? [];
   return (
     <div className="inline-flex items-center sm:relative">
@@ -144,7 +167,7 @@ export default function ActivityNotificationBell({ role }: { role: 'admin' | 'te
       </button>
 
       {open && (
-        <div ref={panel} id={panelId} role="region" aria-labelledby={headingId} className="paper paper-shadow absolute inset-x-0 top-[calc(100%+6px)] z-50 rounded-lg border border-ink/15 p-3.5 text-ink sm:inset-x-auto sm:right-0 sm:w-96">
+        <div ref={panel} id={panelId} role="region" aria-labelledby={headingId} className="paper paper-shadow absolute inset-x-0 top-[calc(100%+6px)] z-50 rounded-lg border border-ink/15 p-3.5 text-ink sm:inset-x-auto sm:left-0 sm:top-[calc(100%+10px)] sm:w-96 sm:max-w-[calc(100vw-2rem)]">
           <div className="flex items-center justify-between gap-2 border-b border-ink/15 pb-2">
             <h2 id={headingId} className="font-serif text-base font-semibold">{heading}</h2>
             {unread.length > 0 && (

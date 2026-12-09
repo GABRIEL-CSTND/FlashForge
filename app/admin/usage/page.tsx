@@ -127,7 +127,7 @@ function UsageView() {
           {models.map((model, i) => {
             const requests = todayRow?.requests[model] ?? 0;
             const guides = todayRow?.answered[model] ?? 0;
-            const share = Math.min(100, Math.round((requests / mainModelDailyQuota) * 100));
+            const share = mainModelDailyQuota === 0 ? 100 : Math.min(100, Math.round((requests / mainModelDailyQuota) * 100));
             return (
               <li key={model} className="space-y-1">
                 <div className="flex items-baseline justify-between gap-3">

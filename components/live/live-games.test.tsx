@@ -3,6 +3,7 @@
 // through the in-memory room (lib/live-room.ts memoryTransport) instead of
 // Supabase Realtime, with the clock under the test's control.
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { withGenerationRun } from '@/test-utils/generation-fetch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
@@ -174,7 +175,7 @@ describe('a live game', () => {
     let server!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start: (c) => void (server = c) });
     const fetchMock = vi.fn(async () => new Response(stream, { status: 200, headers: { 'Content-Type': PROGRESS_MIME } }));
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', withGenerationRun(fetchMock));
     const send = (event: ProgressEvent) => server.enqueue(encoder.encode(encodeEvent(event)));
     const items = [
       { question: 'What do plants make in photosynthesis?', answer: 'Glucose', options: ['Glucose', 'Protein', 'Salt', 'Iron'] },

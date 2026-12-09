@@ -47,7 +47,6 @@ export default function PlayPage() {
       router.push(`/play/${room}${deckQuery()}`);
     } catch {
       setHostError('Could not open a room right now. Check your connection and try again.');
-    } finally {
       setOpening(false);
     }
   };

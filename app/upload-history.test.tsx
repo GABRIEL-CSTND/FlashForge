@@ -18,6 +18,7 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/components/ProfileProvider', () => ({ useProfile: () => ({ profile: { role: 'student', roleChosenAt: '2026-10-20' } }) }));
 
 import UploadPage from '@/app/page';
+import { withGenerationRun } from '@/test-utils/generation-fetch';
 
 // What /api/generate answers with, and the save requests the page sent.
 let historyId: string | null;
@@ -30,7 +31,7 @@ beforeEach(() => {
   vi.stubGlobal('confirm', vi.fn(() => false));
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (url: string, init: RequestInit) => {
+    withGenerationRun(async (url: string, init: RequestInit) => {
       if (url === '/api/save-set') {
         saves.push(JSON.parse(init.body as string));
         return new Response(JSON.stringify({ id: SET }), { status: 200 });

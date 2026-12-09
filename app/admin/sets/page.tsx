@@ -59,20 +59,20 @@ export default function AdminSetsPage() {
 
 function SetsView() {
   const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
+  const [request, setRequest] = useState({ query: '', run: 0 });
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'status'; text: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetchSets(query).then((next) => {
+    fetchSets(request.query).then((next) => {
       if (!cancelled) setState(next);
     });
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [request]);
 
   const remove = async (set: AdminSet) => {
     if (!window.confirm(deleteWarning(set))) return;
@@ -106,7 +106,7 @@ function SetsView() {
         onSubmit={(e) => {
           e.preventDefault();
           setState({ status: 'loading' });
-          setQuery(search.trim());
+          setRequest((prev) => ({ query: search.trim(), run: prev.run + 1 }));
         }}
         className="flex gap-2"
       >

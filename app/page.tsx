@@ -1,6 +1,6 @@
 'use client';
 
-import { startTransition, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
@@ -14,7 +14,7 @@ import MakeCard, { DECK_WORDS } from '@/components/make/MakeCard';
 import MakingDeck from '@/components/make/MakingDeck';
 import DeskTurn from '@/components/desk/DeskTurn';
 import DeckSpread from '@/components/make/DeckSpread';
-import { nextProgress, PROGRESS_MIME, readGeneration, START_PROGRESS, type ProgressState } from '@/lib/generation-progress';
+import { nextProgress, readGeneration, START_PROGRESS, type ProgressState } from '@/lib/generation-progress';
 import {
   DEFAULT_DIFFICULTY,
   DEFAULT_QUESTION_COUNT,
@@ -27,6 +27,8 @@ import {
 import { shrinkImage } from '@/lib/shrink-image';
 import { keepPendingGuide, pendingGuideJson, serverPendingGuideJson, subscribePendingGuide } from '@/lib/pending-guide';
 import { planPdfUpload } from '@/lib/prepare-pdf';
+import { createGenerationRequest, type GenerationRequest } from '@/lib/generation-request';
+import { useGenerationLeave } from '@/components/make/useGenerationLeave';
 import {
   detectSource,
   fileKind,
@@ -45,6 +47,7 @@ interface GeneratedResult {
   title: string;
   // Null for pasted notes (#70).
   sourceFilename: string | null;
+  storageNotice?: 'history' | 'source';
   // Credit for a web page or a topic's Wikipedia article (#79).
   source?: { name: string; url: string } | null;
   studyType: StudyType;
@@ -111,8 +114,7 @@ export default function UploadPage() {
   // The AI stopped before the end, so the deck is what had been written by then.
   const [cutShort, setCutShort] = useState(false);
   // Which generation is current, so one the student has left is ignored.
-  const runRef = useRef(0);
-  const abortRef = useRef<AbortController | null>(null);
+  const runRef = useRef<GenerationRequest | null>(null);
   // A new deck lies in a spread until Start studying.
   const [view, setView] = useState<'spread' | 'study'>('spread');
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error' | 'needs-auth'>('idle');
@@ -120,6 +122,24 @@ export default function UploadPage() {
   const [progress, setProgress] = useState<ProgressState>(START_PROGRESS);
   // How far the browser has got reading a PDF (#44); null when it isn't.
   const [pdfRead, setPdfRead] = useState<{ done: number; total: number } | null>(null);
+
+  const resetGenerator = useCallback(() => {
+    setGenerated(null);
+    keepPendingGuide(null);
+    setLive(null);
+    setPaced(false);
+    setShown(0);
+    setCutShort(false);
+    setView('spread');
+    setFile(null);
+    setSaveStatus('idle');
+    setStatus('idle');
+    setErrorMsg('');
+    setSlowGeneration(false);
+    setPdfRead(null);
+    setProgress(START_PROGRESS);
+  }, []);
+  const leave = useGenerationLeave(runRef, status === 'generating', resetGenerator);
 
   const validateAndSetFile = async (chosen: File) => {
     // Photos (#72) are shrunk first, so a big phone photo still fits.
@@ -161,7 +181,7 @@ export default function UploadPage() {
   const sendingPhoto = source === 'file' && file !== null && isPhoto(fileKind(file.name, file.type));
 
   const handleSubmit = async () => {
-    if (!source) return;
+    if (!source || runRef.current) return;
     // Notes (#70), links (#74) and topics (#79) are checked here, before anything is sent.
     const problem =
       source === 'text'
@@ -183,9 +203,13 @@ export default function UploadPage() {
         setErrorMsg(message);
         setStatus('error');
       });
-    const run = ++runRef.current;
-    const controller = new AbortController();
-    abortRef.current = controller;
+    const run = createGenerationRequest();
+    runRef.current = run;
+    const isCurrent = () => runRef.current === run && !run.signal.aborted;
+    const finishRun = () => {
+      runRef.current = null;
+      leave.complete();
+    };
     startTransition(() => {
       setStatus('generating');
       setProgress(START_PROGRESS);
@@ -208,10 +232,14 @@ export default function UploadPage() {
       // kept with the guide in History (#111); the server doesn't read it again.
       // Opening a big PDF takes a moment before the first page is counted.
       setPdfRead({ done: 0, total: 0 });
-      const plan = await planPdfUpload(file, (done, total) => setPdfRead({ done, total }));
-      if (plan.kind === 'problem') {
+      const plan = await planPdfUpload(file, (done, total) => {
+        if (isCurrent()) setPdfRead({ done, total });
+      }, run.signal).catch(() => null);
+      if (!isCurrent()) return;
+      if (!plan || plan.kind === 'problem') {
         setPdfRead(null);
-        fail(plan.message);
+        finishRun();
+        fail(plan?.message ?? "We couldn't read this PDF. Try a different one, or paste the text.");
         return;
       }
       if (plan.kind === 'pages') {
@@ -235,28 +263,27 @@ export default function UploadPage() {
     // Past this point the main AI is probably out of quota and the slower
     // backup model is answering, so tell the user it can take up to a minute.
     // Photos (#72) take longer to read anyway.
-    const slowTimer = setTimeout(() => setSlowGeneration(true), slowNoticeMs(count) + (sendingPhoto ? 15_000 : 0));
+    const slowTimer = setTimeout(() => {
+      if (isCurrent()) setSlowGeneration(true);
+    }, slowNoticeMs(count) + (sendingPhoto ? 15_000 : 0));
     let outcome: { status: number; body: Record<string, unknown> };
     let unreachable = false;
     try {
       // When signed in, send the session token so the usage log (#62) knows who
       // generated it. Generating still works signed out.
       const { data: sessionData } = await supabase.auth.getSession();
-      const token = sessionData.session?.access_token;
-      const res = await fetch('/api/generate', {
-        method: 'POST',
-        body: formData,
-        signal: controller.signal,
-        // Asking for progress: the server then reports each step as it starts.
-        headers: { Accept: PROGRESS_MIME, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-      });
+      if (!isCurrent()) return;
+      const res = await run.send(formData, sessionData.session?.access_token, sessionData.session?.user?.id);
+      if (!isCurrent()) return;
       // The answer arrives step by step, so this keeps going until the guide is ready.
       // The first cards come along the way, so they can be studied while it does.
       outcome = await readGeneration(
         res,
-        (step) => setProgress((p) => nextProgress(p, step)),
+        (step) => {
+          if (isCurrent()) setProgress((p) => nextProgress(p, step));
+        },
         (event) => {
-          if (runRef.current !== run) return;
+          if (!isCurrent()) return;
           const cards: GeneratedResult = {
             title: event.title,
             sourceFilename: event.sourceFilename,
@@ -281,11 +308,13 @@ export default function UploadPage() {
       outcome = { status: 0, body: {} };
     } finally {
       clearTimeout(slowTimer);
-      setSlowGeneration(false);
-      setPdfRead(null);
+      if (isCurrent()) {
+        setSlowGeneration(false);
+        setPdfRead(null);
+      }
     }
-    // The student left while this was running.
-    if (runRef.current !== run) return;
+    if (!isCurrent()) return;
+    finishRun();
 
     if (outcome.status < 200 || outcome.status >= 300) {
       // Cards already on the desk stay: the deck is just shorter than planned.
@@ -301,7 +330,9 @@ export default function UploadPage() {
       }
       fail(
         unreachable
-          ? 'Could not reach the server. Check your connection and try again.'
+          ? user
+            ? 'Connection lost. Your guide may still appear in History when you reconnect.'
+            : 'Could not reach the server. Check your connection and try again.'
           : generateErrorText(outcome.status, outcome.body)
       );
       return;
@@ -323,7 +354,7 @@ export default function UploadPage() {
   };
 
   const handleSave = async () => {
-    if (!result) return;
+    if (!result || runRef.current) return;
 
     if (!user) {
       setSaveStatus('needs-auth');
@@ -372,6 +403,10 @@ export default function UploadPage() {
   // The study guide is rendered on this same page, so exiting means clearing it
   // rather than navigating to "/". A guide in History isn't lost by leaving it.
   const handleExit = () => {
+    if (runRef.current) {
+      leave.requestLeave(() => {});
+      return;
+    }
     if (
       saveStatus !== 'saved' &&
       !result?.historyId &&
@@ -379,20 +414,7 @@ export default function UploadPage() {
     ) {
       return;
     }
-    // Stop a deck that is still being written; its answer is no longer wanted.
-    runRef.current += 1;
-    abortRef.current?.abort();
-    setGenerated(null);
-    keepPendingGuide(null);
-    setLive(null);
-    setPaced(false);
-    setShown(0);
-    setCutShort(false);
-    setView('spread');
-    setFile(null);
-    setSaveStatus('idle');
-    setStatus('idle');
-    setErrorMsg('');
+    resetGenerator();
   };
 
   // A guide brought back after signing in to save it: once the user is signed
@@ -436,6 +458,13 @@ export default function UploadPage() {
     ) : (
       <div className="text-center space-y-2">
         {file && <SourceFileViewer source={file} />}
+        {result?.storageNotice && (
+          <p role="status" className="text-xs text-pencil">
+            {result.storageNotice === 'source'
+              ? 'Your guide is ready. Its original file could not be kept because source storage is full.'
+              : 'Your guide is ready. It could not be added to History, but you can still save it here.'}
+          </p>
+        )}
         {cutShort && (
           <p className="text-xs text-pencil">
             We couldn&apos;t write the rest of your cards, so this deck has {deck.items.length}.
@@ -483,6 +512,8 @@ export default function UploadPage() {
 
     if (view === 'study') {
       return (
+        <>
+        {leave.dialog}
         <StudyViewer
           key={batchNo}
           title={deck.title}
@@ -494,11 +525,14 @@ export default function UploadPage() {
           completionSlot={continueSlot}
           quoteLabel={quoteSourceLabel(deck.sourceFilename)}
         />
+        </>
       );
     }
 
     const n = deck.items.length;
     return (
+      <>
+      {leave.dialog}
       <DeskTurn view="spread">
         <DeckSpread
           title={deck.title}
@@ -512,6 +546,7 @@ export default function UploadPage() {
           expected={writing ? count : undefined}
         />
       </DeskTurn>
+      </>
     );
   }
 
@@ -537,6 +572,8 @@ export default function UploadPage() {
   // the steps so far (GenerationProgress, which screen readers follow).
   if (generating) {
     return (
+      <>
+      {leave.dialog}
       <DeskTurn view="making">
         <main className="on-desk w-full pb-10 pt-4 sm:pt-8">
           <div className="flex flex-col items-center gap-6 text-center">
@@ -563,6 +600,7 @@ export default function UploadPage() {
           </div>
         </main>
       </DeskTurn>
+      </>
     );
   }
 

@@ -21,6 +21,14 @@ export interface GeneratedGuide {
   sourceFile?: File | { name: string; pages: string[] };
 }
 
+export async function historySourceFile(file: NonNullable<GeneratedGuide['sourceFile']>) {
+  const kind = 'pages' in file ? 'pdf-text' : fileKind(file.name, file.type);
+  const bytes = 'pages' in file
+    ? Buffer.from(file.pages.map((page, index) => `Page ${index + 1}\n\n${page}`).join('\n\n'))
+    : Buffer.from(await file.arrayBuffer());
+  return { name: cleanFileName(file.name), kind, content_base64: bytes.toString('base64') };
+}
+
 // Adds a guide /api/generate just made to its maker's history and returns the
 // entry's id, or null if it couldn't be kept. Never throws: the guide still
 // goes to the user either way.
@@ -46,17 +54,11 @@ export async function addToHistory(
     const historyId = data.id as string;
     if (guide.sourceFile) {
       try {
-        const file = guide.sourceFile;
-        const kind = 'pages' in file ? 'pdf-text' : fileKind(file.name, file.type);
-        const bytes = 'pages' in file
-          ? Buffer.from(file.pages.map((page, index) => `Page ${index + 1}\n\n${page}`).join('\n\n'))
-          : Buffer.from(await file.arrayBuffer());
+        const file = await historySourceFile(guide.sourceFile);
         const result = await client.from('guide_source_files').insert({
           history_id: historyId,
           user_id: userId,
-          name: cleanFileName(file.name),
-          kind,
-          content_base64: bytes.toString('base64'),
+          ...file,
         });
         if (result.error) throw result.error;
       } catch (err) {

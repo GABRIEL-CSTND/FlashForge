@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
 const room = vi.hoisted(() => ({ claimRoomCode: vi.fn() }));
@@ -18,6 +18,7 @@ describe('PlayPage', () => {
   beforeEach(() => {
     nav.push.mockReset();
     room.claimRoomCode.mockReset();
+    sessionStorage.clear();
   });
 
   afterEach(cleanup);
@@ -32,5 +33,15 @@ describe('PlayPage', () => {
     const button = screen.getByRole('button', { name: 'Open a room' }) as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     expect(nav.push).not.toHaveBeenCalled();
+  });
+
+  it('keeps Open a room disabled while navigating after a successful claim (#202)', async () => {
+    room.claimRoomCode.mockResolvedValueOnce('K7MQ');
+    render(<PlayPage />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open a room' }));
+    await waitFor(() => expect(nav.push).toHaveBeenCalledWith('/play/K7MQ'));
+    const button = screen.getByRole('button', { name: 'Opening a room…' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
   });
 });

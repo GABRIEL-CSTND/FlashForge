@@ -1,4 +1,6 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { CARD_LIMITS, normalizeChoice, toTrueFalse, TRUE_FALSE_OPTIONS } from '@/lib/card-rules';
+import { ProviderBudgetReached } from '@/lib/generation-limits';
 import { MAX_SOURCE_CHARS } from '@/lib/sources';
 import { createSourceChecker, sampleText, type SourceUnits } from '@/lib/source-quotes';
 import {
@@ -231,7 +233,7 @@ const DIFFICULTY_INSTRUCTIONS: Record<Difficulty, string> = {
 const instructionsFor = (studyType: StudyType, count: number) =>
   studyType === 'mixed' ? mixedInstructions(count) : TYPE_INSTRUCTIONS[studyType];
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 
 // Same comparison the card editor uses (#55).
 const normalize = normalizeChoice;
@@ -588,17 +590,21 @@ async function callModel(
   // For an attachment, an empty list means the AI found nothing to study.
   attachment?: Attachment,
   // When given, the answer is streamed and each finished item is passed on at once.
-  onItem?: (item: GeneratedItem) => void
+  onItem?: (item: GeneratedItem) => void,
+  signal?: AbortSignal,
 ): Promise<{ items: GeneratedItem[]; outputTokens?: number }> {
   let res: Response;
   try {
+    signal?.throwIfAborted();
+    const timeout = AbortSignal.timeout(timeoutMs);
     res = await fetch(
       onItem ? `${API_BASE}/${model}:streamGenerateContent?alt=sse` : `${API_BASE}/${model}:generateContent`,
       {
         method: 'POST',
+        redirect: 'error',
         headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
       }
     );
   } catch (err) {
@@ -659,6 +665,8 @@ export async function generateStudyItems(
   {
     count = DEFAULT_QUESTION_COUNT,
     onRequest,
+    beforeRequest,
+    signal,
     attachment,
     difficulty = DEFAULT_DIFFICULTY,
     focus,
@@ -670,6 +678,8 @@ export async function generateStudyItems(
     // Called before each request to a model, retries and fallbacks included,
     // so callers can count what uses up the quota (#62).
     onRequest?: (model: string) => void;
+    beforeRequest: (model: string) => Promise<void>;
+    signal?: AbortSignal;
     // A photo to read instead of `sourceText` (#72).
     attachment?: Attachment;
     // How hard the questions are, and what to focus on, e.g. a typed topic (#79).
@@ -684,8 +694,9 @@ export async function generateStudyItems(
     // in, and only for a Gemini model, which can stream. The list a successful
     // request ends with starts with the cards sent here.
     onCards?: (items: GeneratedItem[]) => void;
-  } = {}
+  }
 ): Promise<{ items: GeneratedItem[]; model: string }> {
+  signal?.throwIfAborted();
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new GeminiError('GEMINI_API_KEY is not set', { retryable: false });
 
@@ -743,7 +754,7 @@ ${sampledText}
 
   const extraCards = Math.max(0, count - LONG_GENERATION_THRESHOLD);
   const deadline = Date.now() + TOTAL_BUDGET_MS + extraCards * 2_500;
-  let lastError: GeminiError | undefined;
+  let lastError: GeminiError | ProviderBudgetReached | undefined;
 
   const minValid = minValidItems(count);
   const incremental = !!onCards && (studyType === 'flashcard' || studyType === 'multiple_choice');
@@ -760,9 +771,8 @@ ${sampledText}
 
       const startedAt = Date.now();
       let shown = 0;
+      let dispatchCommitted = false;
       try {
-        onRequest?.(model);
-
         // Each card's quote is checked against the real text, so one is only shown
         // when it is really in the document. A photo has no text to check against,
         // so its cards never carry one. The card itself always stays.
@@ -776,6 +786,11 @@ ${sampledText}
         };
         const streaming = incremental && family === 'gemini';
 
+        signal?.throwIfAborted();
+        await beforeRequest(model);
+        dispatchCommitted = true;
+        signal?.throwIfAborted();
+        onRequest?.(model);
         const { items: rawItems, outputTokens } = await callModel(
           model,
           apiKey,
@@ -784,6 +799,7 @@ ${sampledText}
           attachment,
           streaming
             ? (raw) => {
+                signal?.throwIfAborted();
                 streamed += 1;
                 accept(raw);
                 const ready = Math.min(accepted.length, count);
@@ -792,8 +808,10 @@ ${sampledText}
                   onCards?.(accepted.slice(0, ready));
                 }
               }
-            : undefined
+            : undefined,
+          signal,
         );
+        signal?.throwIfAborted();
 
         let items: GeneratedItem[];
         if (incremental) {
@@ -821,6 +839,12 @@ ${sampledText}
         );
         return { items, model };
       } catch (err) {
+        signal?.throwIfAborted();
+        if (err instanceof ProviderBudgetReached) {
+          lastError = err;
+          break;
+        }
+        if (!dispatchCommitted || (err instanceof Error && err.name === 'AbortError')) throw err;
         if (shown > 0) previewOpen = false;
 
         const error =
@@ -838,7 +862,7 @@ ${sampledText}
 
         if (attempt < attempts) {
           const backoff = 1_000 * 2 ** (attempt - 1) + Math.random() * 500;
-          await sleep(Math.min(backoff, Math.max(0, deadline - Date.now() - 2_000)));
+          await sleep(Math.min(backoff, Math.max(0, deadline - Date.now() - 2_000)), undefined, { signal });
         }
       }
     }

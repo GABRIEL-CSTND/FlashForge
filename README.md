@@ -136,6 +136,7 @@ app/
   admin/sets/           Study sets: open or delete any set
   admin/usage/          AI usage: guides per day, models used, today's quota, top users
   api/generate/         POST: extract text from the file, generate items with AI (sending the first cards as they're written), keep the guide in History
+  api/generate/run/     Register or explicitly cancel a generation run (#188)
   api/save-set/         POST: save a generated guide or one from History (signed-in users only)
   api/sets/[id]/cards/  PUT: save the owner's edited cards, all at once
   api/attempts/         POST: save a finished study session (scored on the server); GET: my recent scores
@@ -169,6 +170,7 @@ components/
   CardEditor.tsx        Edit mode for a set: change, add, delete and reorder cards, or enter new cards back-to-back in the Enter cards tab without leaving (#105)
   SourceFileViewer.tsx  "View source file": the file a guide was made from, shown in the page or downloaded (#111)
   AssignPanel.tsx       "Assign to class" dialog on a set the teacher owns
+  ModalDialog.tsx       Native modal with keyboard focus containment and restoration (#186)
   ClassFiles.tsx        "Class files": the teacher posts and removes them, a class's students download them (#112)
   StudentResultsPanel.tsx  One student's attempts, opened from the results table
   ProfileProvider.tsx   Shares the signed-in user's profile (role) with every page
@@ -196,6 +198,8 @@ components/
   desk/SlipMenu.tsx     A word that fans out paper slips to choose from ("Make me [10] [medium] [flashcards]")
   make/NotesSheet.tsx   One sheet for a file, notes, a link or a topic; says what it found
   make/MakeCard.tsx     The "Make me 10 medium flashcards" card and Make my deck
+  make/useGenerationLeave.tsx  Intentional leave confirmation and cancellation recovery (#188)
+  make/GenerationOutcome.tsx   Cancellation feedback on the destination page (#188)
   make/MakingDeck.tsx   While the AI works: a pencil writes a card, the deck is shuffled, over and over
   make/DeckSpread.tsx   A new deck spread out on the desk, card by card as they're written; Start studying gathers it
   desk/useDeskLayout.ts Where the deck, the card and the piles lie (laptop and phone), for the card motion
@@ -213,6 +217,8 @@ lib/
   role-types.ts         Role types and helpers shared by server and client
   user-data.ts          Deleting an account: one Supabase Auth delete; the database removes the rest (server-only)
   admin.ts              Admin tools: users and roles, sets, AI usage (server-only)
+  generation-request.ts Browser run registration, upload and explicit cancellation (#188)
+  generation-runs.ts    Server run lifecycle and provider-attempt reservations (#188)
   generation-logs.ts    Usage log and daily limit check for /api/generate (server-only)
   generation-limits.ts  Shared rules and messages for per-person and overall daily limits
   card-rules.ts         Card rules shared by the editor and the server (validateCards)
@@ -304,3 +310,5 @@ locally. [FlashForge Dependabot alerts](https://github.com/GABRIEL-CSTND/FlashFo
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): request flow, AI pipeline, auth and roles, data model, security
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): history of changes
 - [supabase/README.md](supabase/README.md): database migrations and checks
+
+Generator lifecycle and model quotas are covered in [Architecture](docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). Apply the two #188 migrations using the [release checklist](docs/RELEASE_CHECKLIST.md#generator-cancellation-188).

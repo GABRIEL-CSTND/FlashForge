@@ -14,7 +14,7 @@ function isTabStop(item: HTMLElement) {
 }
 
 export default function ModalDialog({
-  titleId, descriptionId, onDismiss, className, children, returnFocusTo,
+  titleId, descriptionId, onDismiss, className, children, returnFocusTo, recoverNativeClose = false,
 }: {
   titleId: string;
   descriptionId?: string;
@@ -22,6 +22,7 @@ export default function ModalDialog({
   className: string;
   children: ReactNode;
   returnFocusTo?: HTMLElement | null;
+  recoverNativeClose?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef(returnFocusTo);
@@ -59,7 +60,18 @@ export default function ModalDialog({
         event.preventDefault();
         onDismiss();
       }}
-      onKeyDown={containTab}
+      onClose={(event) => {
+        const dialog = event.currentTarget;
+        if (recoverNativeClose && dialog.isConnected && !dialog.open) dialog.showModal();
+      }}
+      onKeyDown={(event) => {
+        if (recoverNativeClose && event.key === 'Escape') {
+          event.preventDefault();
+          if (!event.repeat) onDismiss();
+          return;
+        }
+        containTab(event);
+      }}
       className={`m-auto backdrop:bg-black/60 ${className}`}
     >
       {children}

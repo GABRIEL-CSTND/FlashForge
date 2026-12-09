@@ -52,6 +52,16 @@ describe('admin usage API', () => {
     expect(calls).toEqual([]);
   });
 
+  it('reports the configured main provider cap and the lower admin cap', async () => {
+    fake.current!.db.rows.app_settings = [
+      { key: 'provider_request_limits', value: { 'gemini-3.5-flash': 55 } },
+      { key: 'generation_limits', value: { overall: 40, anonymous: 2, student: 5, teacher: 15, admin: null } },
+    ];
+    expect((await get('adm')).body.mainModelDailyQuota).toBe(40);
+    fake.current!.db.rows.app_settings[1].value = { overall: null, anonymous: 2, student: 5, teacher: 15, admin: null };
+    expect((await get('adm')).body.mainModelDailyQuota).toBe(55);
+  });
+
   it('returns 14 quota days, top users, and the models in fallback order with the main quota', async () => {
     const res = await get('adm');
     expect(res.status).toBe(200);

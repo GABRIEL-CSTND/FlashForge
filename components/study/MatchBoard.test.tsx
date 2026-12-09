@@ -63,4 +63,28 @@ describe('MatchBoard (#119)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Submit Answers' }));
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next round →' }));
   });
+
+  it('adds mobile padding/wrapping and announces Right/Wrong status on submitted term slips (#206)', () => {
+    const cards = [
+      { card: { question: 'Powerhouse', answer: 'Mitochondria' }, index: 0 },
+      { card: { question: 'Genetic code', answer: 'Deoxyribonucleicacidpolymer' }, index: 1 },
+    ];
+    render(<MatchBoard cards={cards} isLastRound onDone={() => {}} kind="phone" quoteLabel="From the document" />);
+
+    const longTerm = termButton('Deoxyribonucleicacidpolymer');
+    expect(longTerm.className).toContain('py-2');
+    expect(longTerm.querySelector('span')?.className).toContain('[overflow-wrap:anywhere]');
+    expect(longTerm.querySelector('span')?.className).toContain('min-w-0');
+
+    // Cross-pair to get one Wrong and pair the other? Actually both wrong here:
+    fireEvent.click(clueButton('Powerhouse'));
+    fireEvent.click(termButton('Deoxyribonucleicacidpolymer'));
+    fireEvent.click(clueButton('Genetic code'));
+    fireEvent.click(termButton('Mitochondria'));
+    fireEvent.click(screen.getByRole('button', { name: 'Submit Answers' }));
+
+    const termsList = screen.getByRole('list', { name: 'Terms' });
+    expect(within(termsList).getByRole('button', { name: 'Mitochondria. Wrong.' })).toBeTruthy();
+    expect(within(termsList).getByRole('button', { name: 'Deoxyribonucleicacidpolymer. Wrong.' })).toBeTruthy();
+  });
 });
