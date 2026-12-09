@@ -54,8 +54,8 @@ soon as it's applied.
 | `20261206000100_class_post_email_recipients.sql` | Student email notifications | Pending. Apply before enabling email delivery |
 | `20261207000100_admin_activity_email.sql` | #182 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, before the app was deployed. Admin email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
 | `20261208000100_teacher_activity_notifications.sql` | #183 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, after the admin migration. Teacher email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
-| `20261208000200_generation_run_cancellation.sql` | #188 | Pending. Apply before deploying the Generator cancellation UI and API |
-| `20261208000300_provider_dispatch_budget.sql` | #188 | Pending. Drain all old generators before applying. See the rollout procedure below. |
+| `20261208000200_generation_run_cancellation.sql` | #188 (PR #191) | Applied on 2026-12-09 with the Supabase CLI, just after Pacific midnight with guides paused, before the app was deployed. |
+| `20261208000300_provider_dispatch_budget.sql` | #188 (PR #191) | Applied on 2026-12-09 with the Supabase CLI, in the same transaction right after the lifecycle migration. No generators were running and none had run since Pacific midnight, so no cutover hold was placed. |
 
 Add a row here whenever you apply a new migration.
 
