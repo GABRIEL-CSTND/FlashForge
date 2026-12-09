@@ -53,6 +53,12 @@ describe('recovering cancellation', () => {
     http.mockResolvedValueOnce(reply(200, { status: 'finished' }));
     expect(await run.cancel()).toBe('finished');
   });
+  it('only advertises History when the server confirms a completed entry', async () => {
+    const run = await submitted();
+    http.mockResolvedValueOnce(reply(200, { status: 'finished', inHistory: true }));
+    expect(await run.cancel()).toBe('finished-in-history');
+  });
+
   it('bounds a stalled refresh and ignores its late result', async () => {
     vi.useFakeTimers();
     const run = await submitted();

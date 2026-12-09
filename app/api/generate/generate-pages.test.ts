@@ -6,7 +6,7 @@ vi.mock('next/server', async (importOriginal) => {
   const actual = await importOriginal<typeof import('next/server')>();
   return { ...actual, after: () => {} };
 });
-vi.mock('@/lib/generation-runs', async (original) => ({ ...await original<typeof import('@/lib/generation-runs')>(), reserveDispatch: vi.fn() }));
+vi.mock('@/lib/generation-runs', () => ({ advanceRun: vi.fn(), reserveDispatch: vi.fn(), RUN_HEADER: 'x-generation-run' }));
 const gate = vi.hoisted(() => ({ refuse: false }));
 vi.mock('@/lib/generation-logs', () => ({
   identifyCaller: async () => ({ userId: null, role: null, ipHash: null }),

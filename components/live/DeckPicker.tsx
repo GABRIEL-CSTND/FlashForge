@@ -127,8 +127,20 @@ export default function DeckPicker({
     };
   }, [tab, user, saved]);
 
-  // Cancels a deck still being made when the room closes.
-  useEffect(() => () => { void generation.current?.cancel(true).catch(() => {}); }, []);
+  // A closed room or departing page is intentional. Losing the response stream
+  // or switching tabs does not issue a cancellation command.
+  useEffect(() => {
+    const cancel = () => {
+      const run = generation.current;
+      generation.current = null;
+      void run?.cancel(true).catch(() => {});
+    };
+    window.addEventListener('pagehide', cancel);
+    return () => {
+      window.removeEventListener('pagehide', cancel);
+      cancel();
+    };
+  }, []);
 
   const typedSource = asNotes ? 'text' : detectSource(notes);
   const source: SourceKind | null = file ? 'file' : typedSource;

@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { CARD_LIMITS, normalizeChoice, toTrueFalse, TRUE_FALSE_OPTIONS } from '@/lib/card-rules';
+import { ProviderBudgetReached } from '@/lib/generation-limits';
 import { MAX_SOURCE_CHARS } from '@/lib/sources';
 import { createSourceChecker, sampleText, type SourceUnits } from '@/lib/source-quotes';
 import {
@@ -753,7 +754,7 @@ ${sampledText}
 
   const extraCards = Math.max(0, count - LONG_GENERATION_THRESHOLD);
   const deadline = Date.now() + TOTAL_BUDGET_MS + extraCards * 2_500;
-  let lastError: GeminiError | undefined;
+  let lastError: GeminiError | ProviderBudgetReached | undefined;
 
   const minValid = minValidItems(count);
   const incremental = !!onCards && (studyType === 'flashcard' || studyType === 'multiple_choice');
@@ -839,6 +840,10 @@ ${sampledText}
         return { items, model };
       } catch (err) {
         signal?.throwIfAborted();
+        if (err instanceof ProviderBudgetReached) {
+          lastError = err;
+          break;
+        }
         if (!dispatchCommitted || (err instanceof Error && err.name === 'AbortError')) throw err;
         if (shown > 0) previewOpen = false;
 

@@ -67,7 +67,19 @@ describe('provider dispatch boundary', () => {
     else rpc.mockResolvedValue(denied());
     await expect(generate(null)).rejects.toThrow();
     expect(provider).toHaveBeenCalledTimes(0);
-    expect(rpc).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenCalledTimes(failure === 'zero left' ? 3 : 1);
+  });
+
+  it.each([1, 2])('skips %i locally exhausted models without invoking them', async (exhausted) => {
+    for (let i = 0; i < exhausted; i++) rpc.mockResolvedValueOnce(denied());
+    rpc.mockResolvedValue({ data: committed() });
+    provider.mockResolvedValueOnce(reply());
+    const result = await generate(null);
+    const expected = exhausted === 1 ? 'gemini-3.5-flash-lite' : 'gemma-4-26b-a4b-it';
+    expect(result.model).toBe(expected);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(provider.mock.calls[0][0]).toContain('/models/' + expected + ':');
+    expect(rpc).toHaveBeenCalledTimes(exhausted + 1);
   });
 
   it.each(['failure','timeout','fallback'])('charges each legacy %s separately before sending', async failure => {

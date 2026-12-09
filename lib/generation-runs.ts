@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hashIp, type Caller } from '@/lib/generation-logs';
+import { ProviderBudgetReached } from '@/lib/generation-limits';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
 type Action = 'register' | 'start' | 'attempt' | 'finish' | 'cancel';
@@ -12,7 +13,7 @@ export async function advanceRun(
   caller: Caller,
   action: Action,
   values: { p_study_type?: string; p_model?: string; p_result?: object } = {},
-): Promise<{ status: Status; slot: unknown; history_id: string | null; dispatch?: 'committed' | 'prevented' | 'finished'; resets_at?: string; limit?: number }> {
+): Promise<{ status: Status; slot: unknown; history_id: string | null; dispatch?: 'committed' | 'prevented' | 'finished'; resets_at?: string; limit?: number; history_error?: string; source_omitted?: boolean }> {
   // The run ID is an unguessable capability. Store only its keyed digest,
   // formatted as a UUID for the database, and also check the caller's identity.
   const digest = hashIp(`generation-run:${id}`);
@@ -27,12 +28,6 @@ export async function advanceRun(
   });
   if (error || !data) throw error ?? new Error('Missing generation run response');
   return data;
-}
-
-export class ProviderBudgetReached extends Error {
-  constructor(readonly limit: number, readonly resetsAt: string) {
-    super('FlashForge has reached its shared daily AI request limit.');
-  }
 }
 
 export async function reserveDispatch(runId: string | null, caller: Caller, logId: number, model: string) {
@@ -52,7 +47,9 @@ export async function reserveDispatch(runId: string | null, caller: Caller, logI
   const claim = reservation as { status?: string; resets_at?: string; limit?: number } | null;
   const end = Date.parse(claim?.resets_at ?? '');
   if (!Number.isFinite(end)) throw new Error('Unverified provider reservation');
-  if (claim?.status === 'limited') throw new ProviderBudgetReached(claim.limit ?? 20, claim.resets_at!);
+  if (claim?.status === 'limited' && Number.isInteger(claim.limit)) {
+    throw new ProviderBudgetReached(claim.limit!, claim.resets_at!);
+  }
   // Discard stale grants, including delayed RPC replies at Pacific midnight.
   if (claim?.status !== 'claimed' || Date.now() + 60_000 >= end) {
     throw new Error('Provider reservation is unavailable or expiring');

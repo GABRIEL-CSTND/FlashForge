@@ -15,11 +15,11 @@ export async function POST(req: Request) {
     if (req.headers.has('authorization') && !caller.userId) {
       return NextResponse.json({ error: 'Your session has expired.' }, { status: 401 });
     }
-    const { status, dispatch } = await advanceRun(body.id, caller, body.action);
+    const { status, dispatch, history_id } = await advanceRun(body.id, caller, body.action);
     if (status === 'busy') {
       return NextResponse.json({ error: 'Too many recent generation requests. Try again in a moment.' }, { status: 429 });
     }
-    return NextResponse.json({ status, dispatch }, { status: status === 'missing' ? 404 : 200 });
+    return NextResponse.json({ status, dispatch, ...(status === 'finished' && history_id ? { inHistory: true } : {}) }, { status: status === 'missing' ? 404 : 200 });
   } catch (err) {
     await reportHandledServerError('generation', err);
     return NextResponse.json({ error: 'Could not update the generation. Try again in a moment.' }, { status: 503 });

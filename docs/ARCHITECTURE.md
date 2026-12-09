@@ -74,6 +74,7 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | Method and path | Who | What it does |
 |---|---|---|
 | `POST /api/generate` | Anyone | Extract text from a PDF/TXT and generate 10 study items (section 1); a signed-in user's guide is also kept in History |
+| `POST /api/generate/run` | Anyone (bound to owner or IP hash) | Register or explicitly cancel an owned generation run (#188) |
 | `POST /api/save-set` | Signed in | Save a generated study guide, or one from History, to the user's account; with `historyId`, that History entry is marked saved |
 | `PUT /api/sets/[id]/cards` | The set's owner | Save edited cards: `{ cards: [{ id?, question, answer, options? }] }` in display order (#55) |
 | `POST /api/profile/role` | Signed in, not chosen yet | One-time choice: `{ role: 'student' \| 'teacher' }` (#52) |
@@ -526,14 +527,29 @@ new ones included, gets it without doing anything):
    studying**, `StudyViewer`, both on the **same URL** (`/`), so *Exit* on either clears the
    result instead of navigating (it asks first if the guide isn't saved and isn't in
    History either).
-4. **Usage log** (#62): every request to `/api/generate`, successful or not, gets a row in
-   `generation_logs`. The row is reserved by the limit check and filled in with Next's
-   `after()`, after the response has been sent, so logging never slows the user down.
-   It also waits for the generation itself to finish: with progress on, the response can
-   end first (the student closes the page) while the AI is still working, and the row
-   must still get the real outcome, or an abandoned request would be saved as a failure
-   that doesn't count toward the daily limit. The upload page sends the user's token when signed
-   in, so the log knows who generated it. See "Admin: AI usage" below.
+4. **Generation lifecycle (#188).** The browser registers an owned run through
+   `POST /api/generate/run` (`app/api/generate/run/route.ts`). `/api/generate` starts it and
+   reserves its guide log. Each actual provider attempt claims a durable slot just
+   before dispatch. The run row lock orders claims, explicit cancellation, and
+   publication. If cancellation wins, later claims and History writes are refused.
+   An attempt whose slot was already committed can still run and retains its charge.
+   If publication wins, cancellation preserves the completed guide.
+   - **Browser controls.** `lib/generation-request.ts` manages the run and a bounded
+     same-owner refresh if cancellation credentials expire. `components/make/useGenerationLeave.tsx`
+     and the shared accessible `components/ModalDialog.tsx` offer Stay or Cancel
+     generation and leave. `components/make/GenerationOutcome.tsx` reports the result
+     on the destination page. Browser close or reload sends a best-effort cancellation.
+   - **Unexpected disconnect.** A closed response stream stops writing progress.
+     Generation continues within the server's execution budget, and a signed-in user
+     can recover a completed result through History. Guests still incur usage and have
+     no History. The Node function keeps its existing 150-second limit. Hosted execution
+     can end early, so recovery after a real hosted disconnect must be verified.
+   - **Usage log and result.** `lib/generation-runs.ts` wraps the service-role lifecycle
+     RPCs. `generation_logs` tracks guide outcomes, and Next's `after()` waits for the
+     operation to finish even if the stream closes. Result publication keeps the History
+     row and tries the source separately. If the file would exceed the 25 MiB per-user
+     or 150 MiB global budget, the guide is returned and can still be saved. A refused
+     History insert is reported with a save option. Other database failures remain errors.
 5. **Save** (optional, requires sign-in): `POST /api/save-set` verifies the user's token,
    checks the study type and every card with the card editor's rules (`validateCards()`,
    400 otherwise, #68) and inserts the set and cards with the **service-role** key. If the
@@ -557,7 +573,19 @@ new ones included, gets it without doing anything):
 | 3 | `gemma-4-26b-a4b-it` | 1 | 40s, +1.5s per question over 10 | Last resort: slow (~26–33s for 10) and sometimes fails |
 
 - The base generation budget is **75 seconds**. Each question above 30 adds 2.5 seconds to the total budget and 1.5 seconds to each model timeout. A timeout on a deck above 30 sends the request to the next model.
-- **429 (quota used up)** skips straight to the next model.
+- **Provider quota.** The canonical outbound model ID keys the durable ledger, including
+  retries, fallback, failures and uncertain sends. The main model defaults to 20 requests
+  per Pacific day through the service-only `provider_request_limits` setting. An Admin's
+  `overall` guide limit can lower the main-model cap. The existing per-person and overall
+  guide limits still decide whether the operation can start. Flash-Lite and Gemma have
+  separate counters and optional limits. Their defaults defer to provider limits. A database
+  lock orders concurrent reservations, and a unique model/day slot backs the enforcement.
+  The ledger survives restarts and applies to both managed and legacy callers.
+- **Fallback.** A model-specific local refusal or provider HTTP 429 advances to the next
+  model. Accounting failures stop dispatch. The main-only migration hold applies for the
+  current Pacific day when older activity might overlap cutover. Reset uses
+  `America/Los_Angeles`, including daylight saving. Other callers on the same Gemini
+  project need coordinated accounting. [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
 - **503/5xx, standard deck timeouts, network errors, and empty or invalid output** are retried with
   exponential backoff plus jitter.
 - **Other 4xx errors** (bad request, bad key) fail immediately.
@@ -1391,12 +1419,15 @@ runs the game**, and the browsers talk through Supabase Realtime.
 | `class_files` | `id`, `class_id` → `classes` (cascade), `name` (1–200 chars, a supported file type), `content_base64`, `size_bytes` (generated, 1 byte to 4 MB), `created_at` | Files a teacher posts to a class (#112). The class's teacher posts and removes them; its members and the teacher read them. Up to 50 MB a teacher and 100 MB in all (`private.class_file_room()`). Indexed on (`class_id`, `created_at`, `id`) |
 | `class_join_failures` | `id`, `user_id` → `auth.users` (cascade), `attempted_at` | Wrong join codes for the rate limit; indexed on (`user_id`, `attempted_at`); old rows are deleted as new ones arrive |
 | `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `allow_back` (defaults to `true` and controls whether students may go back during an assignment or quiz, #102), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
-| `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
+| `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`, `cancelled`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63, #188). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
 | `guide_history` | `id`, `user_id` → `auth.users` (cascade), `title`, `study_type`, `source_filename`, `source_credit` (jsonb `{ name, url }` for a web page or Wikipedia article), `items` (jsonb: the cards as generated, quotes included), `item_count` (generated from `items`), `set_id` → `flashcard_sets` (set null), `created_at` | History: one row per guide a signed-in user generated. `items` must be a non-empty array. Indexed on (`user_id`, `created_at`) and `set_id` |
 | `guide_source_files` | `id`, `user_id` → `auth.users` (cascade), `history_id` → `guide_history` (set null, unique), `set_id` → `flashcard_sets` (set null, unique), `name`, `kind` (`pdf`, `pdf-text`, `docx`, `pptx`, `txt`, `jpeg`, `png`, `webp`), `content_base64` (up to 4 MB of file), `size_bytes` (generated) | The file a guide was made from (#111): one row for its History entry and the set it was saved as, deleted when neither is left. Owners read their own; only the server adds them. Up to 25 MB a user and 150 MB in all (`private.source_file_room()`). Indexed on `user_id` |
-| `app_settings` | `key` (primary key), `value` (jsonb), `updated_at`, `updated_by` → `auth.users` (set null) | App-wide settings changed by admins; today just `generation_limits` (#63) |
+| `app_settings` | `key` (primary key), `value` (jsonb), `updated_at`, `updated_by` → `auth.users` (set null) | App-wide settings: admin `generation_limits` (#63, #133) and operator-configured per-model `provider_request_limits` (#188) |
 | `audit_log` | `id`, `actor_id` → `auth.users` (set null), `action` (`role_change` \| `set_delete`), `target_id`, `details` (jsonb), `created_at` | Admin actions (#60). `target_id` has no foreign key, so entries survive the target being deleted. Indexed on `created_at` |
 | `attempts` | `id` (made by the browser), `user_id` → `auth.users` (cascade), `set_id` → `flashcard_sets` (cascade), `assignment_id` → `assignments` (set null), `study_type`, `mode` (null, or `type` / `match` for flashcards, #66, #67), `score`, `total`, `answers` (jsonb), `completed_at` | One row per finished study session (#57). `total > 0` and `0 ≤ score ≤ total`. Indexed on (`user_id`, `set_id`, `completed_at`) and on `assignment_id` |
+| `private.generation_runs` | `id`, `user_id`, `ip_hash`, `status` (`ready` \| `running` \| `cancelled` \| `finished`), `log_id`, `history_id`, `expires_at` | Serializes generation cancellation, dispatch claims, and History publication via `advance_generation_run` (#188). No browser grants |
+| `private.provider_attempts` | `id`, `quota_day`, `model`, `slot`, `log_id` | Per-model, per-Pacific-day provider attempt slots (`unique (quota_day, model, slot)`) (#188). No browser grants |
+| `private.provider_cutover_holds` | `quota_day` | Main-model-only cutover hold for overlapping migration-day usage (#188). No browser grants |
 | `private.admin_activity_inbox` | `id`, `actor_id` → `auth.users` (cascade), `recipient_id` → `profiles` (cascade), `action`, `occurred_at`, `read_at` | In-app admin activity alerts (#182), capped at 100 per admin. No browser grants; read/updated via service-role RPCs |
 | `private.teacher_activity_inbox` | `id`, `teacher_id` → `profiles` (cascade), `class_id`, `student_id` → `class_members` (cascade), `assignment_id` → `assignments` (cascade), `action`, `occurred_at`, `read_at` | In-app teacher alerts for class joins and completed assignments/quizzes (#183), capped at 100 per teacher. No browser grants |
 | `private.admin_activity_email_queue` | `id`, `actor_id` → `auth.users` (cascade), `recipient_id` → `profiles` (cascade), `recipient_email_hash`, `action`, `occurred_at`, `first_attempt_at`, `available_at`, `lease`, `status`, `teacher_notification_id` → `private.teacher_activity_inbox` (cascade) | Queued Resend deliveries for admin registration alerts (#182) and teacher class-activity alerts (#183); pruned after 7 days |
@@ -1451,7 +1482,8 @@ and geolocation access. Photo uploads use the file picker.
 | `assignments` | Teacher / members | The class's teacher and its members read its assignments; no direct writes |
 | `audit_log` | Nobody | Server-only: no grants or policies for anon or signed-in users (#60) |
 | `generation_logs` | Nobody | Server-only, like `audit_log` (#62) |
-| `app_settings` | Nobody | Server-only; admins change limits through `PUT /api/admin/limits` (#63) |
+| `app_settings` | Nobody | Server-only; admins change guide limits through `PUT /api/admin/limits` (#63) and operators configure `provider_request_limits` via SQL (#188) |
+| `private.generation_runs`, `private.provider_attempts`, `private.provider_cutover_holds` | Nobody | Server-only: no grants or policies for anon or signed-in users; accessed via service-role RPCs (#188) |
 | `guide_history` | Owner | Read and remove their own entries; no direct inserts or updates (the server adds them and marks them saved) |
 | `attempts` | Student / teacher | A student reads their own attempts; the class's teacher reads attempts made from their class's assignments while the student is in the class (never private study); no direct writes (#57) |
 

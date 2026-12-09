@@ -151,12 +151,13 @@ export function useGenerationLeave(runRef: RefObject<GenerationRequest | null>, 
       titleId={titleId}
       descriptionId={descriptionId}
       onDismiss={stay}
+      recoverNativeClose
       returnFocusTo={intent.opener}
       className="sheet paper-shadow max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-md space-y-4 overflow-y-auto rounded-lg p-6"
     >
       <h2 id={titleId} className="text-lg font-semibold">Leave Generator?</h2>
       <p id={descriptionId} className="text-sm text-muted">
-        Your flashcards are still being processed. Leaving this page will cancel the generation process, and any unsaved progress will be lost.
+        Your study guide is still being made. If you cancel, unfinished progress will be lost.
       </p>
       {failed && <p role="alert" className="text-sm text-pencil">Could not confirm cancellation. The server may still finish and save this guide. Retry, stay here, or leave without confirmation. If your session expired, sign in again.</p>}
       {cancelling && <p role="status" className="text-sm text-muted">Cancelling generation…</p>}

@@ -5,9 +5,10 @@ import type { GenerationRequest } from '@/lib/generation-request';
 
 type Outcome = Awaited<ReturnType<GenerationRequest['cancel']>>;
 const messages: Record<Outcome, string> = {
-  prevented: 'Generation cancelled before any AI request was committed.',
-  committed: 'Generation cancelled. A committed AI request may still run and count toward the daily limit.',
-  finished: 'Generation had already finished before cancellation reached the server.',
+  prevented: 'Generation cancelled.',
+  committed: 'Generation cancelled. It may still count toward today’s limit.',
+  finished: 'This generation had already ended.',
+  'finished-in-history': 'Your guide had already finished. You’ll find it in History.',
 };
 const eventName = 'flashforge:generation-outcome';
 
