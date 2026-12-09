@@ -49,20 +49,20 @@ export default function AdminUsersPage() {
 function UsersView() {
   const { user, refreshProfile } = useProfile();
   const [search, setSearch] = useState('');
-  const [query, setQuery] = useState('');
+  const [request, setRequest] = useState({ query: '', run: 0 });
   const [state, setState] = useState<LoadState>({ status: 'loading' });
   const [busyId, setBusyId] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'error' | 'status'; text: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    fetchUsers(query).then((next) => {
+    fetchUsers(request.query).then((next) => {
       if (!cancelled) setState(next);
     });
     return () => {
       cancelled = true;
     };
-  }, [query]);
+  }, [request]);
 
   const changeRole = async (target: AdminUser, role: Role) => {
     const name = studentLabel(target);
@@ -104,7 +104,7 @@ function UsersView() {
         onSubmit={(e) => {
           e.preventDefault();
           setState({ status: 'loading' });
-          setQuery(search.trim());
+          setRequest((prev) => ({ query: search.trim(), run: prev.run + 1 }));
         }}
         className="flex gap-2"
       >

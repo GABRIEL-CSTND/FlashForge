@@ -209,22 +209,29 @@ export default function MatchBoard({
       {termOrder.map((k, row) => {
         const clue = clueOf[k];
         const state = slipState('term', k);
+        const right = submitted && clue !== undefined && isRight(clue);
+        const termLabel =
+          submitted && clue !== undefined
+            ? `${cards[k].card.answer}. ${right ? 'Right' : 'Wrong'}.`
+            : !submitted && clue !== undefined
+              ? `${cards[k].card.answer}. Paired with clue ${clue + 1}.`
+              : undefined;
         return (
-          <li key={k} className={kind === 'phone' ? '' : row % 2 ? 'rotate-[0.8deg]' : '-rotate-[0.8deg]'}>
+          <li key={k} className={kind === 'phone' ? 'min-w-0' : row % 2 ? 'rotate-[0.8deg]' : '-rotate-[0.8deg]'}>
             <button
               type="button"
               onClick={() => pick('term', k)}
               disabled={submitted}
               aria-pressed={selection?.side === 'term' && selection.at === k}
-              aria-label={!submitted && clue !== undefined ? `${cards[k].card.answer}. Paired with clue ${clue + 1}.` : undefined}
+              aria-label={termLabel}
               data-pair={!submitted && clue !== undefined ? pairColor(clue) : undefined}
-              data-verdict={submitted && clue !== undefined ? (isRight(clue) ? 'right' : 'wrong') : undefined}
-              className={`${SLIP} ${state} flex min-h-12 items-center justify-between gap-2 px-3.5 font-serif text-[17px] font-medium`}
+              data-verdict={submitted && clue !== undefined ? (right ? 'right' : 'wrong') : undefined}
+              className={`${SLIP} ${state} flex min-h-12 items-center justify-between gap-2 px-3.5 py-2 font-serif text-[17px] font-medium`}
             >
-              <span>{cards[k].card.answer}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{cards[k].card.answer}</span>
               {!submitted && clue !== undefined && tag(clue)}
               {submitted && clue !== undefined && (
-                <span className={isRight(clue) ? 'text-[#2f6b3a]' : 'text-pencil'}>{isRight(clue) ? <Check /> : <Cross />}</span>
+                <span className={`shrink-0 ${right ? 'text-[#2f6b3a]' : 'text-pencil'}`}>{right ? <Check /> : <Cross />}</span>
               )}
             </button>
           </li>
