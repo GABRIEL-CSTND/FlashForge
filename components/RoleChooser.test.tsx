@@ -151,4 +151,33 @@ describe('RoleChooser', () => {
     expect(dialog()).toBeNull();
     errorLog.mockRestore();
   });
+
+  it('sets initial focus, traps Tab navigation, stays open on Escape, and allows short-viewport scrolling (#208)', async () => {
+    const layout = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+      () => [new DOMRect()] as unknown as DOMRectList
+    );
+    try {
+      renderChooser();
+      const dlg = await screen.findByRole('dialog', { name: 'Welcome to FlashForge!' });
+      expect(dlg.className).toContain('max-h-[calc(100dvh-3rem)]');
+      expect(dlg.className).toContain('overflow-y-auto');
+
+      const studentRadio = screen.getByRole('radio', { name: /I'm a student/ });
+      const signOutBtn = screen.getByRole('button', { name: 'Sign out' });
+      expect(document.activeElement).toBe(studentRadio);
+
+      // Shift+Tab from first control wraps to Sign out; Tab from Sign out wraps back to first radio.
+      expect(fireEvent.keyDown(studentRadio, { key: 'Tab', shiftKey: true })).toBe(false);
+      expect(document.activeElement).toBe(signOutBtn);
+      expect(fireEvent.keyDown(signOutBtn, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(studentRadio);
+
+      // Mandatory role chooser stays open on Escape / cancel.
+      fireEvent.keyDown(dlg, { key: 'Escape' });
+      fireEvent(dlg, new Event('cancel', { cancelable: true }));
+      expect(dialog()).toBeTruthy();
+    } finally {
+      layout.mockRestore();
+    }
+  });
 });

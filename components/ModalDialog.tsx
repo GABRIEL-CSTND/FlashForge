@@ -14,15 +14,16 @@ function isTabStop(item: HTMLElement) {
 }
 
 export default function ModalDialog({
-  titleId, descriptionId, onDismiss, className, children, returnFocusTo, recoverNativeClose = false,
+  titleId, descriptionId, onDismiss, className, children, returnFocusTo, recoverNativeClose = false, dismissible = true,
 }: {
   titleId: string;
   descriptionId?: string;
-  onDismiss: () => void;
+  onDismiss?: () => void;
   className: string;
   children: ReactNode;
   returnFocusTo?: HTMLElement | null;
   recoverNativeClose?: boolean;
+  dismissible?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef(returnFocusTo);
@@ -30,11 +31,19 @@ export default function ModalDialog({
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const previous = opener.current ?? document.activeElement;
-    dialog.showModal();
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
 
     return () => {
-      dialog.close();
+      if (typeof dialog.close === 'function') {
+        if (dialog.open) dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
@@ -58,16 +67,18 @@ export default function ModalDialog({
       aria-describedby={descriptionId}
       onCancel={(event) => {
         event.preventDefault();
-        onDismiss();
+        if (dismissible) onDismiss?.();
       }}
       onClose={(event) => {
         const dialog = event.currentTarget;
-        if (recoverNativeClose && dialog.isConnected && !dialog.open) dialog.showModal();
+        if ((recoverNativeClose || !dismissible) && dialog.isConnected && !dialog.open && typeof dialog.showModal === 'function') {
+          dialog.showModal();
+        }
       }}
       onKeyDown={(event) => {
-        if (recoverNativeClose && event.key === 'Escape') {
+        if ((recoverNativeClose || !dismissible) && event.key === 'Escape') {
           event.preventDefault();
-          if (!event.repeat) onDismiss();
+          if (dismissible && !event.repeat) onDismiss?.();
           return;
         }
         containTab(event);
