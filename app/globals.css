@@ -381,8 +381,9 @@ button.desk-spot:not(:disabled) {
   background-color: rgb(107 98 85 / 0.55);
 }
 
-/* The notes sheet while a file is dragged over it. */
-.notes-sheet.is-dragging {
+/* The notes sheet while a file is dragged over it or the textarea has keyboard focus. */
+.notes-sheet.is-dragging,
+.notes-sheet:has(#notes-sheet:focus-visible) {
   box-shadow: inset 0 0 0 2px var(--brass);
 }
 

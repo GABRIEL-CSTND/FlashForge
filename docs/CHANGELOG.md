@@ -27,6 +27,9 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **NotesSheet focus ring and drag-leave highlight (#209).** Added a `:focus-visible`
+  inset brass ring on `.notes-sheet` for keyboard users and guarded `onDragLeave` so
+  dragging a file over child elements no longer flickers the drop highlight off.
 - **SlipMenu overflow, clipping, and downward option order (#196).** Added horizontal
   and vertical scrollport padding with `overflow-x: hidden` and subtle scrollbar styling
   when `SlipMenu` needs vertical scrolling so rotated paper slips are not clipped and
