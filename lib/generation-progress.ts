@@ -115,6 +115,7 @@ export function pdfSendingLabel(read: PdfReadState): string {
 
 // The note under the "writing" step once the AI has needed more than one try.
 export function retryNote(state: ProgressState): string | null {
+  if (state.attempt === 1 && state.backup) return 'A backup AI is helping. This can take up to a minute.';
   if (state.attempt <= 1) return null;
   return state.backup
     ? `Our AI is extra busy, so a slower backup is helping (try ${state.attempt}). This can take up to a minute.`

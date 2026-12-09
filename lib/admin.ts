@@ -212,6 +212,17 @@ export async function getGenerationLimits(client: SupabaseClient = supabaseAdmin
   return data ? parseGenerationLimits(data.value) : null;
 }
 
+export async function getModelRequestLimit(model: string, client: SupabaseClient = supabaseAdmin): Promise<number | null> {
+  const { data, error } = await client.from('app_settings').select('value').eq('key', 'provider_request_limits').maybeSingle();
+  if (error) throw error;
+  const value: unknown = data?.value?.[model];
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error('Invalid provider model limit');
+  }
+  return value;
+}
+
 // public.admin_set_generation_limits() checks the actor is an admin, validates
 // the limits again and logs the change. They apply from the next request.
 export async function setGenerationLimits(

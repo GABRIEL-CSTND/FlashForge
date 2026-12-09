@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { navigateFromGenerator } from '@/components/make/useGenerationLeave';
 import { supabase } from '@/lib/supabase';
 import { signOut } from '@/lib/auth';
 import { useProfile } from '@/components/ProfileProvider';
@@ -62,7 +63,7 @@ export default function RoleChooser() {
       // 409 means it was already chosen (e.g. in another tab): just pick up
       // whatever is stored.
       await refreshProfile();
-      if (res.ok && body.role === 'teacher') router.push('/teacher');
+      if (res.ok && body.role === 'teacher') navigateFromGenerator(() => router.push('/teacher'));
     } catch {
       setError('Could not reach the server. Check your connection and try again.');
     } finally {

@@ -220,3 +220,11 @@ messages and signed-out use are outside the recorded activity scope.
    teacher alert. Confirm the class links open and the read state persists.
 4. Record the production migration date in `supabase/README.md`. To pause teacher
    email, set `teacher_email_enabled` to `false`. The in-app bell remains active.
+
+## Generator cancellation (#188)
+
+1. Before #191 merges into `dev`, rehearse both final migrations on disposable staging data. Confirm an existing backup and tested recovery procedure. Verify the provider project and model caps in AI Studio and inventory other callers sharing the project. FlashForge accounts for requests passing through its shared database.
+2. Record the current Admin **Everyone combined** guide limit, temporarily set it to 0 on the target environment, and drain in-flight old generators across every deployment using the database. Aim for just after midnight Pacific and before new activity. This is 08:00 UTC / 16:00 Manila and Singapore during PST and 07:00 UTC / 15:00 Manila and Singapore during PDT.
+3. Apply `20261208000200_generation_run_cancellation.sql` then `20261208000300_provider_dispatch_budget.sql`. Verify with a read-only query of `private.provider_cutover_holds` for the current Pacific date and check the three entries in `app_settings` under `provider_request_limits`. If recent old usage could overlap cutover, the main model is held until Pacific midnight. The backup models remain available under their own rules. A hold is separate from recorded attempts and does not overwrite usage.
+4. Deploy the compatible worker, API and client together. Restore the prior guide limit when the deployment can serve traffic. Use a fixture provider for a staged smoke test of sign-in, explicit cancellation, unexpected live connection loss, History recovery, attachment quota, and fallback. Verify the actual hosting lifecycle and the browser's best-effort close delivery. Confirm the environment has no `supportsCancellation` override on the Generator route.
+5. For rollback, pause and drain again. Preserve both migrations, the attempt ledger and History. Keep generation paused if the old application could bypass the request ledger. Restore a compatible version and reassess current Pacific-day usage before reopening. Existing production sign-off gates still apply.

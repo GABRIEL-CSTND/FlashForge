@@ -3,6 +3,7 @@
 // through the in-memory room (lib/live-room.ts memoryTransport) instead of
 // Supabase Realtime, with the clock under the test's control.
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { withGenerationRun } from '@/test-utils/generation-fetch';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }));
@@ -37,7 +38,7 @@ import HostRoom from '@/components/live/HostRoom';
 import PlayerRoom from '@/components/live/PlayerRoom';
 import QuestionStage from '@/components/live/QuestionStage';
 import { encodeEvent, PROGRESS_MIME, type ProgressEvent } from '@/lib/generation-progress';
-import { newGame, REVEAL_MS, setDeck, toLiveCards, type LiveDeck } from '@/lib/live-game';
+import { addPlayer, newGame, REVEAL_MS, revealNow, roomView, setDeck, startGame, submitAnswer, toLiveCards, type LiveDeck } from '@/lib/live-game';
 import { memoryTransport } from '@/lib/live-room';
 
 const HOST = 'host-gabe-0000';
@@ -175,7 +176,7 @@ describe('a live game', () => {
     let server!: ReadableStreamDefaultController<Uint8Array>;
     const stream = new ReadableStream<Uint8Array>({ start: (c) => void (server = c) });
     const fetchMock = vi.fn(async () => new Response(stream, { status: 200, headers: { 'Content-Type': PROGRESS_MIME } }));
-    vi.stubGlobal('fetch', fetchMock);
+    vi.stubGlobal('fetch', withGenerationRun(fetchMock));
     const send = (event: ProgressEvent) => server.enqueue(encoder.encode(encodeEvent(event)));
     const items = [
       { question: 'What do plants make in photosynthesis?', answer: 'Glucose', options: ['Glucose', 'Protein', 'Salt', 'Iron'] },
@@ -316,45 +317,33 @@ describe('a live game', () => {
     expect(document.activeElement).toBe(host.getByRole('button', { name: 'Close the room' }));
   });
 
-  it('locks choice slips and preserves wrong-answer verdict after reload, and keeps focus on reveal (#207)', () => {
-    const baseView = {
-      code: 'K7MQ',
-      phase: 'question' as const,
-      hostId: HOST,
-      hostPlays: true,
-      seconds: 20,
-      deck: { title: 'Bio', count: 2, studyType: 'multiple_choice' as const, source: 'saved' as const },
-      making: null,
-      players: [{ id: AMY, nickname: 'Amy', score: 0, connected: true, host: false }],
-      refused: [],
-      answered: [AMY],
-      tries: {},
-      question: { index: 0, total: 2, label: 'Multiple choice' as const, kind: 'choice' as const, prompt: 'Cell powerhouse?', options: ['Mitochondria', 'Nucleus'], durationMs: 20000, msLeft: 10000 },
-      reveal: null,
-      podium: [],
-      closed: false,
-    };
+  it('locks choice slips and preserves wrong-answer verdict after reload using real roomView, and keeps focus on Locked in / reveal (#207)', () => {
+    const t0 = 1_000_000;
+    let game = setDeck(newGame('K7MQ', HOST, 'Gabe', t0), savedDeck);
+    game = addPlayer(game, AMY, 'Amy', t0 + 100);
+    game = startGame(game, t0 + 200);
+    const questionViewBeforePick = roomView(game, t0 + 300);
 
-    const view = render(<QuestionStage view={baseView} me={AMY} deadline={Date.now() + 10000} playing myAnswer={null} onAnswer={vi.fn()} />);
-    for (const opt of ['Mitochondria', 'Nucleus']) {
+    // Before picking, focus starts on the prompt; once picked, focus moves to Locked in.
+    const view = render(<QuestionStage view={questionViewBeforePick} me={AMY} deadline={t0 + 20200} playing myAnswer={null} onAnswer={vi.fn()} />);
+    expect(document.activeElement?.textContent).toBe(CARDS[0].question);
+
+    // Submit a wrong pick, then render a reloaded screen (myAnswer={null}) from real roomView.
+    game = submitAnswer(game, AMY, 0, 'Ribosome', t0 + 1000).state;
+    const reloadedQuestionView = roomView(game, t0 + 1100);
+    view.rerender(<QuestionStage view={reloadedQuestionView} me={AMY} deadline={t0 + 20200} playing myAnswer={null} onAnswer={vi.fn()} />);
+
+    for (const opt of CARDS[0].options!) {
       expect((view.getByRole('button', { name: opt }) as HTMLButtonElement).disabled).toBe(true);
     }
     expect(view.getByText('Locked in. Waiting for the others…')).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe('Locked in. Waiting for the others…');
 
-    view.rerender(
-      <QuestionStage
-        view={{
-          ...baseView,
-          phase: 'reveal',
-          reveal: { answer: 'Mitochondria', explanation: null, results: [{ id: AMY, correct: false, points: 0 }] },
-        }}
-        me={AMY}
-        deadline={null}
-        playing
-        myAnswer={null}
-        onAnswer={vi.fn()}
-      />
-    );
+    // Time expires: roomView empties answered, yet reloaded reveal still knows Amy answered wrong ("Not this time.").
+    game = revealNow(game, t0 + 5000);
+    const revealView = roomView(game, t0 + 5000);
+    expect(revealView.answered).toEqual([]);
+    view.rerender(<QuestionStage view={revealView} me={AMY} deadline={null} playing myAnswer={null} onAnswer={vi.fn()} />);
     expect(view.getByText('Not this time.')).toBeTruthy();
     expect(view.queryByText('No answer this time.')).toBeNull();
     expect(document.activeElement?.textContent).toContain('Answer Mitochondria');

@@ -48,6 +48,7 @@ export default function QuestionStage({
   const promptRef = useRef<HTMLParagraphElement>(null);
   const revealRef = useRef<HTMLDivElement>(null);
   const gotItRef = useRef<HTMLParagraphElement>(null);
+  const lockedInRef = useRef<HTMLParagraphElement>(null);
   const q = view.question!;
   const reveal = view.phase === 'reveal' ? view.reveal : null;
   const typed = q.kind === 'typed';
@@ -56,10 +57,12 @@ export default function QuestionStage({
 
   // A new question: screen readers start on its words (a typed one starts on
   // the answer line instead, which takes the focus itself). When GuessForm
-  // unmounts on a correct typed guess or on reveal, keep focus on the stage.
+  // unmounts on a correct typed guess or on reveal, or when a choice pick is
+  // confirmed, keep focus on the stage rather than re-reading the prompt.
   useEffect(() => {
     if (view.phase === 'question') {
       if (typed && playing && gotIt) gotItRef.current?.focus();
+      else if (!typed && playing && gotIt) lockedInRef.current?.focus();
       else if (!typed || !playing) promptRef.current?.focus();
     } else if (view.phase === 'reveal') {
       revealRef.current?.focus();
@@ -70,7 +73,7 @@ export default function QuestionStage({
     ? null
     : result?.correct
       ? `Right! +${result.points} points`
-      : myAnswer || gotIt
+      : myAnswer || result?.answered
         ? 'Not this time.'
         : 'No answer this time.';
 
@@ -119,7 +122,7 @@ export default function QuestionStage({
             locked={!playing || !!reveal || gotIt}
           />
           {view.phase === 'question' && playing && (myAnswer || gotIt) && (
-            <p role="status" className="text-sm text-on-desk/85">
+            <p ref={lockedInRef} tabIndex={-1} role="status" className="text-sm text-on-desk/85 focus:outline-none">
               {myAnswer?.pending ? 'Sending your pick…' : 'Locked in. Waiting for the others…'}
             </p>
           )}

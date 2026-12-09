@@ -447,7 +447,7 @@ export interface RevealView {
   answer: string;
   explanation: string | null;
   // Everyone playing, in the order they joined.
-  results: { id: string; correct: boolean; points: number }[];
+  results: { id: string; correct: boolean; points: number; answered: boolean }[];
 }
 
 export interface RoomView {
@@ -516,7 +516,12 @@ export function roomView(state: HostState, now: number): RoomView {
             explanation: card.explanation,
             results: state.players
               .filter((p) => isPlaying(state, p))
-              .map((p) => ({ id: p.id, correct: !!answers[p.id]?.correct, points: answers[p.id]?.points ?? 0 })),
+              .map((p) => ({
+                id: p.id,
+                correct: !!answers[p.id]?.correct,
+                points: answers[p.id]?.points ?? 0,
+                answered: p.id in answers,
+              })),
           }
         : null,
   };

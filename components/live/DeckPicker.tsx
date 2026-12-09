@@ -18,6 +18,7 @@ import {
   type StudyType,
 } from '@/lib/study-types';
 import { supabase } from '@/lib/supabase';
+import { createGenerationRequest, type GenerationRequest } from '@/lib/generation-request';
 
 type Tab = 'new' | 'sets' | 'history';
 interface SavedDeck {
@@ -85,7 +86,7 @@ export default function DeckPicker({
   const [saved, setSaved] = useState<{ tab: Tab; decks: SavedDeck[] } | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [retryCount, setRetryCount] = useState(0);
-  const abort = useRef<AbortController | null>(null);
+  const generation = useRef<GenerationRequest | null>(null);
   const preselected = useRef(false);
 
   // A deck picked on a set's page is loaded as the room opens.
@@ -127,8 +128,20 @@ export default function DeckPicker({
     };
   }, [tab, user, saved, retryCount]);
 
-  // Cancels a deck still being made when the room closes.
-  useEffect(() => () => abort.current?.abort(), []);
+  // A closed room or departing page is intentional. Losing the response stream
+  // or switching tabs does not issue a cancellation command.
+  useEffect(() => {
+    const cancel = () => {
+      const run = generation.current;
+      generation.current = null;
+      void run?.cancel(true).catch(() => {});
+    };
+    window.addEventListener('pagehide', cancel);
+    return () => {
+      window.removeEventListener('pagehide', cancel);
+      cancel();
+    };
+  }, []);
 
   const typedSource = asNotes ? 'text' : detectSource(notes);
   const source: SourceKind | null = file ? 'file' : typedSource;
@@ -149,7 +162,7 @@ export default function DeckPicker({
   };
 
   const make = async () => {
-    if (!source) return;
+    if (!source || generation.current) return;
     const what = { kind: source, notes, file };
     const problem = guideSourceProblem(what);
     if (problem) {
@@ -158,21 +171,23 @@ export default function DeckPicker({
     }
     setError('');
     setNote('');
+    const run = createGenerationRequest();
+    generation.current = run;
     onMaking({ done: 0, total: count });
-    const made = await guideForm(what, { studyType, count, difficulty });
-    if (made.kind === 'problem') {
+    const made = await guideForm(what, { studyType, count, difficulty }, undefined, run.signal).catch(() => null);
+    if (generation.current !== run || run.signal.aborted) return;
+    if (!made || made.kind === 'problem') {
+      generation.current = null;
       onMaking(null);
-      setError(made.message);
+      setError(made?.message ?? "We couldn't prepare the source.");
       return;
     }
-    const controller = new AbortController();
-    abort.current = controller;
     const outcome = await requestGuide(made.form, {
-      signal: controller.signal,
+      run,
       cards: (guide) => onMaking({ done: guide.items.length, total: count }),
     });
-    abort.current = null;
-    if (controller.signal.aborted) return;
+    if (generation.current !== run || run.signal.aborted) return;
+    generation.current = null;
     const guide = outcome.ok ? outcome.guide : outcome.partial;
     const cards = guide ? toLiveCards(guide.studyType, guide.items) : [];
     if (!guide || cards.length === 0) {
@@ -185,8 +200,9 @@ export default function DeckPicker({
   };
 
   const stop = () => {
-    abort.current?.abort();
-    abort.current = null;
+    const run = generation.current;
+    generation.current = null;
+    void run?.cancel().catch(() => setError('Could not confirm cancellation.'));
     onMaking(null);
   };
 
