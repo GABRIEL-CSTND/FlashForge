@@ -5,8 +5,18 @@ Notable changes to FlashForge, newest first. Issue and PR numbers refer to
 
 ## Unreleased (on `dev`, not on the live site yet)
 
-Changes merged into `dev` after the 2026-11-16 release go here, and reach the live site
+Changes merged into `dev` after the 2026-12-10 release go here, and reach the live site
 with the next release of `dev` to `main`.
+
+## 2026-12-10
+
+Released to the live site on 2026-12-10 (PR #224): everything merged into `dev` after the
+2026-11-16 release. There is only one Supabase database, so the migrations in this section
+were already applied there before the release, except two that wait on purpose. The private
+card quotes migration (`20261121000310`, #128) goes in after this release is deployed, as the
+[release checklist](RELEASE_CHECKLIST.md#private-card-quotes-cutover-128) says, and
+`20261206000100` waits until email delivery is set up. Error reports (#136) and notification
+emails stay off on the live site until their settings are added in Vercel.
 
 ### Security
 

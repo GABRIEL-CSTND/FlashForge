@@ -311,4 +311,4 @@ locally. [FlashForge Dependabot alerts](https://github.com/GABRIEL-CSTND/FlashFo
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): history of changes
 - [supabase/README.md](supabase/README.md): database migrations and checks
 
-Generator lifecycle and model quotas are covered in [Architecture](docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). Apply the two #188 migrations using the [release checklist](docs/RELEASE_CHECKLIST.md#generator-cancellation-188).
+Generator lifecycle and model quotas are covered in [Architecture](docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). The two #188 migrations were applied on 2026-12-09 following the [release checklist](docs/RELEASE_CHECKLIST.md#generator-cancellation-188).

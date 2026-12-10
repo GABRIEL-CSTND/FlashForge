@@ -117,4 +117,4 @@ npx supabase db query --linked --project-ref <ref> -f supabase/migrations/<file>
 
 ## Generator dispatch rollout (#188)
 
-Follow the [release checklist](../docs/RELEASE_CHECKLIST.md#generator-cancellation-188) before new Generator code reaches a deployed environment. Apply the lifecycle migration then the provider budget migration. The briefly held main-model budget, model-specific settings and durable ledger are described in [Architecture](../docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). Both migrations are pending.
+Follow the [release checklist](../docs/RELEASE_CHECKLIST.md#generator-cancellation-188) before new Generator code reaches a deployed environment. Apply the lifecycle migration then the provider budget migration. The briefly held main-model budget, model-specific settings and durable ledger are described in [Architecture](../docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). Both were applied on 2026-12-09 (see the migration log), and the live site has run the new Generator code since the 2026-12-10 release.
