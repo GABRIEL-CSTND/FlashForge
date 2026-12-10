@@ -64,12 +64,14 @@ export default function MatchBoard({
   onDone,
   kind,
   quoteLabel,
+  autoFocus = false,
 }: {
   cards: { card: StudyItem; index: number }[];
   isLastRound: boolean;
   onDone: (picks: Record<number, string>) => void;
   kind: DeskKind;
   quoteLabel: string;
+  autoFocus?: boolean;
 }) {
   // Term slips in shuffled order, each by its position in `cards`.
   const [termOrder] = useState(() => shuffled(cards.map((_, k) => k)));
@@ -77,7 +79,14 @@ export default function MatchBoard({
   // For each clue (position in `cards`), the term slip it is paired with.
   const [paired, setPaired] = useState<Record<number, number>>({});
   const [submitted, setSubmitted] = useState(false);
+  const boardRef = useRef<HTMLDivElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (autoFocus) boardRef.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    // Focus moves into the board only when this round first mounts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // After submitting, keyboard focus goes to the button that moves on.
   useEffect(() => {
@@ -241,7 +250,7 @@ export default function MatchBoard({
   );
 
   return (
-    <div className="w-full space-y-4">
+    <div ref={boardRef} className="w-full space-y-4">
       <p aria-live="polite" className="text-[14.5px] text-on-desk/85">
         {message}
       </p>

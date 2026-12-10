@@ -106,15 +106,16 @@ describe('study set page', () => {
   it('rejects an overlong name and lets the owner save a corrected name', async () => {
     render(<SetPage />);
     fireEvent.click(await screen.findByRole('button', { name: 'Rename this set' }));
-    const field = screen.getByPlaceholderText('Study guide name');
+    const field = screen.getByRole('textbox', { name: 'Study guide name' });
     fireEvent.change(field, { target: { value: 'x'.repeat(257) } });
     fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
-    expect(screen.getByText('Name must be 256 characters or fewer.')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Name must be 256 characters or fewer.');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(state.renameCalls).toEqual([]);
 
     fireEvent.change(field, { target: { value: '  Biology notes  ' } });
     fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
-    await waitFor(() => expect(screen.queryByPlaceholderText('Study guide name')).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Study guide name' })).toBeNull());
     expect(state.renameCalls).toEqual([{ id: SET_ID, title: 'Biology notes' }]);
   });
 

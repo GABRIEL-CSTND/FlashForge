@@ -229,4 +229,33 @@ describe('class results page', () => {
     expect(screen.getByRole('link', { name: 'Cell parts quiz' }).getAttribute('href')).toBe('/teacher/classes/c1/assignments/a1');
     await waitFor(() => expect(state.calls).toEqual(['/api/teacher/classes/c1/results']));
   });
+
+  it('traps Tab focus inside StudentResultsPanel, scrolls on short screens, and returns focus to the student button on close (#208)', async () => {
+    const layout = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+      () => [new DOMRect()] as unknown as DOMRectList
+    );
+    try {
+      render(<ClassResultsPage />);
+      const opener = await screen.findByRole('button', { name: 'Ana Reyes' });
+      opener.focus();
+      fireEvent.click(opener);
+
+      const dialog = await screen.findByRole('dialog', { name: 'Ana Reyes' });
+      expect(dialog.className).toContain('max-h-[calc(100dvh-3rem)]');
+      expect(dialog.className).toContain('overflow-y-auto');
+
+      const closeBtn = within(dialog).getByRole('button', { name: 'Close' });
+      expect(document.activeElement).toBe(closeBtn);
+
+      // Tab / Shift+Tab stays trapped on Close when no other focusable controls exist inside.
+      expect(fireEvent.keyDown(closeBtn, { key: 'Tab' })).toBe(false);
+      expect(document.activeElement).toBe(closeBtn);
+
+      fireEvent.click(closeBtn);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    } finally {
+      layout.mockRestore();
+    }
+  });
 });

@@ -27,6 +27,36 @@ with the next release of `dev` to `main`.
 
 ### Fixed
 
+- **Review follow-ups for #204, #205 and #208.** Missed it practice in Match counts its
+  rounds from the practice cards when more cards arrive while the AI is still writing
+  (it showed too many rounds and could deal a one-card round). Clicking a flashcard to
+  flip it no longer draws the keyboard focus ring. The role chooser keeps Shift+Tab
+  inside the dialog after *I'm a teacher* is chosen: `ModalDialog` now treats a radio
+  group as one tab stop.
+- **Study desk streaming & empty-deck percentage (#204).** Preserved active and
+  completed Match round boundaries when new cards stream in so pairings are never wiped
+  and the desk never soft-locks, prevented `onComplete` from firing before all
+  `expected` cards arrive in `FlashcardDesk` and `QuizDesk`, and guarded empty-deck
+  percentages against `NaN% correct`.
+- **FlashcardDesk Flip-mode scrolling & Match practice focus (#205).** Enabled
+  `pointer-events: auto` on the current card in Flip mode so overflowing card text can
+  scroll while clicks (excluding text selections) focus and trigger the flip button,
+  and moved focus to the first slip of `MatchBoard` when starting Missed-it practice
+  from Match mode.
+- **RoleChooser and StudentResultsPanel modal focus & scroll (#208).** Migrated
+  `RoleChooser` and `StudentResultsPanel` to the shared `ModalDialog` wrapper so both
+  trap keyboard focus inside while open, restore focus on close, scroll cleanly without
+  clipping on short viewports (`max-h-[calc(100dvh-3rem)] overflow-y-auto`), and keep
+  mandatory role selection open on `Escape`.
+- **CardEditor tablist keyboard navigation and set rename accessibility (#210).** Added
+  roving `tabIndex` and `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard switching with
+  focus movement to `CardEditor` tabs, and added `aria-label`, `aria-invalid`,
+  `aria-describedby`, and `role="alert"` error announcements to the set rename input.
+- **Save Set and Open Room error recovery (#202).** Wrapped `handleSave` on `/` and
+  `host()` on `/play` in `try/catch` so network or room-claim failures re-enable the
+  buttons and show an accessible error message instead of staying stuck on `"Saving..."`
+  or `"Opening a room…"`, while keeping `"Opening a room…"` disabled during navigation
+  after a successful claim.
 - **Live game reload state, focus restoration, and announcements (#207).** Locked
   already-answered choice slips and preserved `"Not this time."` verdicts when
   reloading mid-question (including `answered` on `reveal.results` in `roomView()`),
@@ -201,6 +231,10 @@ with the next release of `dev` to `main`.
 
 ### Changed
 
+- **Admin alerts show names (#182).** The admin notification bell shows the person's
+  name instead of their account ID. The names are looked up each time the bell loads, so
+  an alert shows the person's current name. An account without a name still shows its
+  account ID.
 - **Automated pull request checks (#139).** GitHub Actions runs TypeScript, lint,
   and tests on pull requests into `dev` and `main` using Node.js 24 and placeholder
   environment variables.

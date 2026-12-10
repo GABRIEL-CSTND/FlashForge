@@ -144,4 +144,21 @@ describe('saving a guide made while signed out', () => {
     render(<UploadPage />);
     expect(screen.getByRole('button', { name: 'Make my deck' })).toBeTruthy();
   });
+
+  it('re-enables Save and shows an alert when saving rejects with a network error (#202)', async () => {
+    sessionStorage.setItem(KEY, JSON.stringify(GUIDE));
+    auth.user = { id: 'sam', email: 'sam@example.com' };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new Error('offline');
+      })
+    );
+    render(<UploadPage />);
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toBe('Failed to save. Try again.');
+    const saveBtn = screen.getByRole('button', { name: 'Save this study guide' }) as HTMLButtonElement;
+    expect(saveBtn.disabled).toBe(false);
+  });
 });

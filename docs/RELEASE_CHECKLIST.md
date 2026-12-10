@@ -179,7 +179,8 @@ server errors every 30 seconds for each open tab.
    ```
 
 4. Register a test Google account and complete a study attempt. Verify that
-   both events appear in the admin notification bell, and that the verified admin's
+   both events appear in the admin notification bell with the test account's name,
+   and that the verified admin's
    email inbox receives the new-registration alert (without an email for the sign-in
    or study attempt). Confirm the badge clears after marking alerts as read and
    stays clear in a second browser after refreshing. Search by the account ID under

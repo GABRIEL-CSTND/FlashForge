@@ -395,4 +395,26 @@ describe('CardEditor: stay in the tab where cards are entered (#105)', () => {
     expect(questionInput.value).toBe('Missing answer card');
     expect(screen.getByTestId('card-counter').textContent).toBe('3 cards');
   });
+
+  it('supports roving tabIndex and ArrowLeft/ArrowRight navigation in the CardEditor tablist (#210)', () => {
+    render(<CardEditor studyType="flashcard" cards={FLASH} onSave={onSave} onCancel={onCancel} />);
+    const editTab = screen.getByRole('tab', { name: 'All cards (3)' });
+    const enterTab = screen.getByRole('tab', { name: 'Enter cards' });
+
+    expect(editTab.tabIndex).toBe(0);
+    expect(enterTab.tabIndex).toBe(-1);
+
+    editTab.focus();
+    fireEvent.keyDown(editTab, { key: 'ArrowRight' });
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+    expect(enterTab.tabIndex).toBe(0);
+    expect(editTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(enterTab);
+
+    fireEvent.keyDown(enterTab, { key: 'ArrowLeft' });
+    expect(editTab.getAttribute('aria-selected')).toBe('true');
+    expect(editTab.tabIndex).toBe(0);
+    expect(enterTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(editTab);
+  });
 });
