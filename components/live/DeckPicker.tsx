@@ -85,6 +85,7 @@ export default function DeckPicker({
   const [note, setNote] = useState('');
   const [saved, setSaved] = useState<{ tab: Tab; decks: SavedDeck[] } | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const generation = useRef<GenerationRequest | null>(null);
   const preselected = useRef(false);
 
@@ -125,7 +126,7 @@ export default function DeckPicker({
     return () => {
       stale = true;
     };
-  }, [tab, user, saved]);
+  }, [tab, user, saved, retryCount]);
 
   // A closed room or departing page is intentional. Losing the response stream
   // or switching tabs does not issue a cancellation command.
@@ -345,7 +346,25 @@ export default function DeckPicker({
           {signedOut ? (
             <p className="text-[15px] text-muted">Sign in to play one of your saved decks.</p>
           ) : !list ? (
-            <p className="text-[15px] text-muted">{error || 'Loading your decks…'}</p>
+            error ? (
+              <div className="space-y-2">
+                <p role="alert" className="text-sm text-pencil">
+                  {error}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setRetryCount((c) => c + 1);
+                  }}
+                  className="btn btn-secondary text-sm"
+                >
+                  Try again
+                </button>
+              </div>
+            ) : (
+              <p className="text-[15px] text-muted">Loading your decks…</p>
+            )
           ) : list.length === 0 ? (
             <p className="text-[15px] text-muted">{tab === 'sets' ? 'No saved sets yet.' : 'No guides in your History yet.'}</p>
           ) : (

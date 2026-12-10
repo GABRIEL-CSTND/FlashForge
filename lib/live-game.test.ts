@@ -309,9 +309,9 @@ describe('a whole game', () => {
       answer: 'Mitochondria',
       explanation: null,
       results: [
-        { id: HOST, correct: true, points: 95 },
-        { id: AMY, correct: true, points: 88 },
-        { id: BEN, correct: false, points: 0 },
+        { id: HOST, correct: true, points: 95, answered: true },
+        { id: AMY, correct: true, points: 88, answered: true },
+        { id: BEN, correct: false, points: 0, answered: true },
       ],
     });
     expect(view.players.map((p) => p.score)).toEqual([95, 88, 0]);

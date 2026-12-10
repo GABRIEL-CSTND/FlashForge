@@ -1414,7 +1414,8 @@ runs the game**, and the browsers talk through Supabase Realtime.
 - **In the browser:** `components/live/useHostGame.ts` runs the game, keeps it in the tab's
   sessionStorage (`lib/live-session.ts`), so reloading the host's page doesn't end it, and
   closes the room for everyone on *Close the room*. `usePlayerGame.ts` keeps a player's id
-  and nickname for the tab, so a reload rejoins with the same score. `LiveScreen.tsx` is the
+  and nickname for the tab, so a reload rejoins with the same score and keeps any
+  already-answered question locked. `LiveScreen.tsx` is the
   same screen for both, with the host's controls in slots.
 - **Nothing is saved:** no attempts, no History scores, nothing for a teacher's grade book.
   Only a deck made in the lobby is kept, in History, like any other guide.

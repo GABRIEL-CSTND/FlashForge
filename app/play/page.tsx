@@ -85,9 +85,10 @@ export default function PlayPage() {
           autoComplete="nickname"
           className="paper mt-1.5 w-full rounded-md px-3.5 py-2.5 font-serif text-xl text-ink shadow-[0_8px_16px_-8px_rgb(0_0_0/0.6)]"
           aria-describedby="nickname-note"
+          aria-invalid={nameError ? true : undefined}
         />
         <p id="nickname-note" className="mt-1.5 text-[13px] text-on-desk/75">
-          {nameError ? <span className="font-semibold text-[#f0b2a8]">{nameError}</span> : 'Everyone in the room sees it.'}
+          {nameError ? <span role="alert" className="font-semibold text-[#f0b2a8]">{nameError}</span> : 'Everyone in the room sees it.'}
         </p>
       </div>
 

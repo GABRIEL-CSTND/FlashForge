@@ -57,6 +57,14 @@ with the next release of `dev` to `main`.
   buttons and show an accessible error message instead of staying stuck on `"Saving..."`
   or `"Opening a room…"`, while keeping `"Opening a room…"` disabled during navigation
   after a successful claim.
+- **Live game reload state, focus restoration, and announcements (#207).** Locked
+  already-answered choice slips and preserved `"Not this time."` verdicts when
+  reloading mid-question (including `answered` on `reveal.results` in `roomView()`),
+  moved focus to `"Locked in. Waiting for the others…"` on choice picks and kept focus
+  on the stage when `GuessForm` unmounts or host confirmations toggle, added
+  `aria-live="polite"` / `role="status"` to question reveal and time-up banners, added
+  a retry button and `role="alert"` to saved-deck load errors in `DeckPicker`, and
+  marked empty nickname errors with `aria-invalid` and `role="alert"` on `/play`.
 - **Upgraded Next.js to 16.5.1 (#194):** upgraded `next` and `eslint-config-next` from
   16.4.6 to 16.5.1 so Chrome's hidden-document `ViewTransition` skip reason is treated as
   an expected skip instead of triggering a global recoverable error (React #38034), while
