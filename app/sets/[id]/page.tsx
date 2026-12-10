@@ -316,6 +316,9 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
         <div className="flex flex-col items-center gap-2">
           <input
             autoFocus
+            aria-label="Study guide name"
+            aria-invalid={titleError ? true : undefined}
+            aria-describedby={titleError ? 'title-rename-error' : undefined}
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -326,7 +329,7 @@ function StudySet({ id, userId, assignmentId, classItemId }: {
             className="w-full max-w-xs text-center px-3 py-1.5 rounded-lg border text-sm"
             placeholder="Study guide name"
           />
-          {titleError && <p className="text-xs text-pencil">{titleError}</p>}
+          {titleError && <p id="title-rename-error" role="alert" className="text-xs text-pencil">{titleError}</p>}
           <div className="flex gap-3 text-sm">
             <button
               onClick={saveTitle}

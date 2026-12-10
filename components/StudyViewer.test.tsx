@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import StudyViewer, { type StudyResult } from '@/components/StudyViewer';
+import FlashcardDesk from '@/components/study/FlashcardDesk';
+import QuizDesk from '@/components/study/QuizDesk';
 
 afterEach(() => {
   cleanup();
@@ -1227,5 +1229,124 @@ describe('Got it and Missed it pile card previews and modal (#149)', () => {
     expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
     expect(screen.queryByTestId('view-pile-got')).toBeNull();
     expect(screen.queryByTestId('view-pile-missed')).toBeNull();
+  });
+});
+
+describe('streaming & empty-deck guards (#204)', () => {
+  it('keeps Match pairings intact when cards stream in and does not soft-lock between rounds', () => {
+    const view = render(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 4)} expected={6} />);
+    click('Match');
+    // Pair 1 of 4 in round 0, then 5th card arrives mid-round.
+    pair('Fluid inside the chloroplast', 'Stroma');
+    view.rerender(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 5)} expected={6} />);
+    // Existing pairing is still intact!
+    expect(clue('Fluid inside the chloroplast').textContent).toContain('Stroma');
+
+    // Finish round 0 (4 cards). Now test finishing 5 cards before 6th arrives.
+    cleanup();
+    const view2 = render(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 5)} expected={6} />);
+    click('Match');
+    for (const c of SIX.slice(0, 5)) pair(c.question, c.answer);
+    click('Submit Answers');
+    click('See results →');
+    expect(screen.getByText('Session done')).toBeTruthy();
+
+    // 6th card arrives after finishing round 0 of 5: should open round 1 cleanly instead of soft-locking.
+    view2.rerender(<StudyViewer title="Bio" studyType="flashcard" cards={SIX} expected={6} />);
+    expect(clue(SIX[5].question)).toBeTruthy();
+  });
+
+  it('waits until all expected cards arrive before firing onComplete once', () => {
+    const onComplete = vi.fn<(r: StudyResult) => void>();
+    const view = render(<StudyViewer title="Networking" studyType="multiple_choice" cards={[MC_CARDS[0]]} expected={2} onComplete={onComplete} />);
+    click('Network');
+    click('See your score →');
+    expect(onComplete).not.toHaveBeenCalled();
+
+    view.rerender(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} expected={2} onComplete={onComplete} />);
+    click('TCP');
+    click('See your score →');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ total: 2, correct: 2 }));
+  });
+
+  it('never displays NaN% correct when rendered with zero cards', () => {
+    render(<QuizDesk title="Empty quiz" studyType="multiple_choice" cards={[]} />);
+    expect(screen.getByText('0% correct')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+
+    cleanup();
+    render(<FlashcardDesk title="Empty flashcards" cards={[]} />);
+    expect(screen.getByText('in Got it')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+  });
+});
+
+describe('Flip scrolling and Match missed-card focus (#205)', () => {
+  it('enables pointer events on the current card in Flip mode so text scrolls and clicking the card flips and focuses the flip button', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    const clueText = screen.getByText('Fluid inside the chloroplast');
+    const deskCard = clueText.closest('.desk-card') as HTMLElement;
+    expect(deskCard.style.pointerEvents).toBe('auto');
+
+    // Selecting text does not flip the card.
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      type: 'Range',
+      toString: () => 'Fluid',
+    } as unknown as Selection);
+    fireEvent.click(clueText);
+    expect(screen.getByRole('button', { name: 'Flip the card' })).toBeTruthy();
+
+    // Regular click on the card face flips it and moves focus to the flip button.
+    vi.restoreAllMocks();
+    fireEvent.click(clueText);
+    const flipBack = screen.getByRole('button', { name: 'Flip back' });
+    expect(flipBack).toBeTruthy();
+    expect(document.activeElement).toBe(flipBack);
+  });
+
+  it('moves focus into MatchBoard when starting Missed-it practice from Match mode', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS.slice(0, 2)} />);
+    click('Match');
+    // Pair both cards wrong so both go to Missed it.
+    pair('Fluid inside the chloroplast', 'RuBisCO');
+    pair('Enzyme that fixes CO2', 'Stroma');
+    click('Submit Answers');
+    click('See results →');
+
+    click('Study the 2 missed cards again');
+    const clues = screen.getByRole('list', { name: 'Clues' });
+    const firstSlip = within(clues).getAllByRole('button')[0];
+    expect(document.activeElement).toBe(firstSlip);
+  });
+});
+
+describe('follow-ups to streaming Match and card clicks (#204, #205)', () => {
+  it('counts Missed-it practice rounds from the practice cards while new cards arrive', () => {
+    const words = ['Ant', 'Bee', 'Cat', 'Dog', 'Eel', 'Fox', 'Gnu', 'Hen', 'Ibis', 'Jay'];
+    const ten = words.map((w, i) => ({ id: `z${i}`, question: `${w} clue`, answer: `${w} term` }));
+    const round = () => document.body.textContent?.match(/Round [0-9]+ of [0-9]+/)?.[0];
+    const view = render(<StudyViewer title="Zoo" studyType="flashcard" cards={ten.slice(0, 5)} expected={10} />);
+    click('Match');
+    pair('Ant clue', 'Bee term');
+    pair('Bee clue', 'Ant term');
+    for (const w of ['Cat', 'Dog', 'Eel']) pair(`${w} clue`, `${w} term`);
+    click('Submit Answers');
+    click('See results →');
+    click('Study the 2 missed cards again');
+    expect(round()).toBe('Round 1 of 1');
+
+    // Five more cards arrive: the 2 practice cards stay a round, then the 5 new ones.
+    view.rerender(<StudyViewer title="Zoo" studyType="flashcard" cards={ten} expected={10} />);
+    expect(round()).toBe('Round 1 of 2');
+  });
+
+  it('focuses the flip button without the keyboard focus ring when the card is clicked', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    fireEvent.click(screen.getByText('Fluid inside the chloroplast'));
+    expect(screen.getByRole('button', { name: 'Flip back' })).toBeTruthy();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
   });
 });

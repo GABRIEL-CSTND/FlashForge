@@ -14,15 +14,16 @@ function isTabStop(item: HTMLElement) {
 }
 
 export default function ModalDialog({
-  titleId, descriptionId, onDismiss, className, children, returnFocusTo, recoverNativeClose = false,
+  titleId, descriptionId, onDismiss, className, children, returnFocusTo, recoverNativeClose = false, dismissible = true,
 }: {
   titleId: string;
   descriptionId?: string;
-  onDismiss: () => void;
+  onDismiss?: () => void;
   className: string;
   children: ReactNode;
   returnFocusTo?: HTMLElement | null;
   recoverNativeClose?: boolean;
+  dismissible?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const opener = useRef(returnFocusTo);
@@ -30,18 +31,33 @@ export default function ModalDialog({
   useLayoutEffect(() => {
     const dialog = ref.current!;
     const previous = opener.current ?? document.activeElement;
-    dialog.showModal();
+    if (typeof dialog.showModal === 'function') {
+      if (!dialog.open) dialog.showModal();
+    } else {
+      dialog.setAttribute('open', '');
+    }
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
 
     return () => {
-      dialog.close();
+      if (typeof dialog.close === 'function') {
+        if (dialog.open) dialog.close();
+      } else {
+        dialog.removeAttribute('open');
+      }
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus();
     };
   }, []);
 
   function containTab(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(focusable)].filter(isTabStop);
+    const dialog = event.currentTarget;
+    // A radio group is one tab stop: once one of its radios is checked, Tab only
+    // stops on that one.
+    const checked = [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')];
+    const items = [...dialog.querySelectorAll<HTMLElement>(focusable)]
+      .filter(isTabStop)
+      .filter((item) => !(item instanceof HTMLInputElement && item.type === 'radio' && !item.checked
+        && item.name !== '' && checked.some((radio) => radio.name === item.name)));
     const active = document.activeElement;
     const first = items[0];
     const last = items.at(-1);
@@ -58,16 +74,18 @@ export default function ModalDialog({
       aria-describedby={descriptionId}
       onCancel={(event) => {
         event.preventDefault();
-        onDismiss();
+        if (dismissible) onDismiss?.();
       }}
       onClose={(event) => {
         const dialog = event.currentTarget;
-        if (recoverNativeClose && dialog.isConnected && !dialog.open) dialog.showModal();
+        if ((recoverNativeClose || !dismissible) && dialog.isConnected && !dialog.open && typeof dialog.showModal === 'function') {
+          dialog.showModal();
+        }
       }}
       onKeyDown={(event) => {
-        if (recoverNativeClose && event.key === 'Escape') {
+        if ((recoverNativeClose || !dismissible) && event.key === 'Escape') {
           event.preventDefault();
-          if (!event.repeat) onDismiss();
+          if (dismissible && !event.repeat) onDismiss?.();
           return;
         }
         containTab(event);

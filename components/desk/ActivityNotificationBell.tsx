@@ -9,6 +9,7 @@ import { BellIcon } from './NotificationBell';
 type Notification = {
   id: string;
   actor_id?: string | null;
+  actor_name?: string | null;
   class_id?: string;
   class_name?: string;
   student_name?: string | null;
@@ -191,7 +192,9 @@ export default function ActivityNotificationBell({ role }: { role: 'admin' | 'te
                   <div className="min-w-0">
                     <p className="break-words font-serif text-sm font-semibold">{item.action}</p>
                     <time dateTime={item.occurred_at} className="block text-xs text-muted">{formatNotificationTime(item.occurred_at)}</time>
-                    {item.actor_id && <p className="break-all text-xs text-muted">Account ID {item.actor_id}</p>}
+                    {item.actor_name
+                      ? <p className="break-words text-xs text-muted">{item.actor_name}</p>
+                      : item.actor_id && <p className="break-all text-xs text-muted">Account ID {item.actor_id}</p>}
                     {item.class_id && (
                       <p className="break-words text-xs text-muted">
                         {item.student_name && <>{item.student_name} · </>}
@@ -202,7 +205,7 @@ export default function ActivityNotificationBell({ role }: { role: 'admin' | 'te
                     )}
                   </div>
                   {!item.read_at && (
-                    <button type="button" disabled={saving} onClick={() => void markRead([item.id])} aria-label={`Mark as read: ${item.action}`} className="shrink-0 rounded px-1 py-2 text-xs font-semibold text-brass-ink hover:underline disabled:opacity-50">
+                    <button type="button" disabled={saving} onClick={() => void markRead([item.id])} aria-label={`Mark as read: ${item.action}${item.actor_name ? `, ${item.actor_name}` : ''}`} className="shrink-0 rounded px-1 py-2 text-xs font-semibold text-brass-ink hover:underline disabled:opacity-50">
                       Mark read
                     </button>
                   )}

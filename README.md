@@ -146,7 +146,7 @@ app/
   api/admin/sets/       Admin API: list sets (GET), delete one (DELETE [id])
   api/admin/usage/      Admin API: generation usage for the last 14 days, and the daily limits
   api/admin/limits/     Admin API: change the daily generation limits (PUT)
-  api/admin/notifications/  Admin activity inbox (#182): list latest 100 alerts (GET), mark alerts read (POST)
+  api/admin/notifications/  Admin activity inbox (#182): list latest 100 alerts with each person's name (GET), mark alerts read (POST)
   api/teacher/classes/  Teacher class API (list/create, rename/delete, new code, remove student,
                         change due date / unassign, student results, one student's attempts,
                         an assignment's hardest questions)
