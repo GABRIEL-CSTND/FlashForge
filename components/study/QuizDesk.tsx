@@ -10,6 +10,7 @@ import { MIXED_PARTS, STUDY_TYPE_LABELS, type StudyType } from '@/lib/study-type
 import AnswerSlips from './AnswerSlips';
 import { byPart, cardSpeech, isCorrect, reportAnswer, type CardAnswer, type FlashcardMark, type Interaction, type StudyItem, type StudyResult } from './logic';
 import SourceNote from './SourceNote';
+import StudyHelp from './StudyHelp';
 import StudyTools from './StudyTools';
 import TypedForm from './TypedForm';
 import { ChoiceVerdictLine, DeskHeader, PreviousCardButton, TypedVerdictLine } from './parts';
@@ -581,7 +582,8 @@ export default function QuizDesk({
     : sheet?.kind === 'part'
       ? `Part ${sheet.part.numeral} · ${sheet.part.label}`
       : `${reviewing ? 'Reviewing question' : 'Question'} ${questionsBefore + 1} of ${Math.max(passCount, expected ?? 0)}`;
-  const header = <DeskHeader onExit={onExit} progress={progress} tally={`. Right ${right}, Wrong ${wrong}.`} forwardOnly={!allowBack} />;
+  const help = <StudyHelp topic={{ desk: 'quiz', studyType }} kind={kind} allowBack={allowBack} speech={speechAvailable} />;
+  const header = <DeskHeader onExit={onExit} progress={progress} tally={`. Right ${right}, Wrong ${wrong}.`} forwardOnly={!allowBack} help={help} />;
 
   const label = (
     <div className="paper paper-shadow -rotate-1 rounded px-4 py-2.5 text-ink">
