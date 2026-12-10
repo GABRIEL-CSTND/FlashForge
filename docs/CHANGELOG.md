@@ -218,6 +218,10 @@ with the next release of `dev` to `main`.
 
 ### Changed
 
+- **Admin alerts show names (#182).** The admin notification bell shows the person's
+  name instead of their account ID. The names are looked up each time the bell loads, so
+  an alert shows the person's current name. An account without a name still shows its
+  account ID.
 - **Automated pull request checks (#139).** GitHub Actions runs TypeScript, lint,
   and tests on pull requests into `dev` and `main` using Node.js 24 and placeholder
   environment variables.
