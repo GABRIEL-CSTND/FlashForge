@@ -9,6 +9,7 @@ soon as it's applied.
 
 | Path | What it is |
 |---|---|
+| `config.toml` | FlashForge Auth provider setting for Google-only sign-in |
 | `migrations/` | SQL changes, applied in filename order |
 | `seed-admins.sql` | One-time script that makes the first admins (by Google email) |
 | `tests/*.sql` | RLS checks that simulate anonymous and signed-in users; everything is rolled back |
@@ -40,8 +41,48 @@ soon as it's applied.
 | `20261031000100_limit_failed_guides.sql` | #41 | 2026-10-31 |
 | `20261112000100_server_only_card_writes.sql` | PR #84 | 2026-11-12 |
 | `20261112000200_tighten_set_grants.sql` | PR #84 review | 2026-11-12 |
+| `20261121000100_guide_source_files.sql` | #111 (PR #121) | Found applied on 2026-11-21, before the PR was merged |
+| `20261121000110_guide_source_files_room.sql` | #111 (PR #121 review) | 2026-11-21 |
+| `20261121000200_class_content_categories.sql` | #115 (PR #122) | Found applied on 2026-11-21, before the PR was merged |
+| `20261121000300_class_source_material.sql` | #116 (PR #123) | 2026-11-21 |
+| `20261121000310_private_card_quotes.sql` | #128, #116 (PR #123) | Pending the [production cutover](../docs/RELEASE_CHECKLIST.md#private-card-quotes-cutover-128) |
+| `20261121000400_class_file_posts.sql` | #112 (PR #124) | 2026-11-21 |
+| `20261128000100_assignment_allow_back.sql` | #102 | Found applied on 2026-11-28, before the PR was merged |
+| `20261128000200_remove_ownerless_sets.sql` | #131 (PR #160) | 2026-11-30 (removed the 28 ownerless sets) |
+| `20261130000100_set_title_check.sql` | #134 | Applied on 2026-11-30 in the Supabase SQL Editor |
+| `20261130000200_overall_generation_limit.sql` | #133 | Applied on 2026-11-30 in the Supabase SQL Editor |
+| `20261206000100_class_post_email_recipients.sql` | Student email notifications | Pending. Apply before enabling email delivery |
+| `20261207000100_admin_activity_email.sql` | #182 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, before the app was deployed. Admin email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#admin-activity-notifications-182) |
+| `20261208000100_teacher_activity_notifications.sql` | #183 (PR #189) | Applied on 2026-12-08 with the Supabase CLI, after the admin migration. Teacher email stays off until [enabled](../docs/RELEASE_CHECKLIST.md#teacher-activity-notifications-183) |
+| `20261208000200_generation_run_cancellation.sql` | #188 (PR #191) | Applied on 2026-12-09 with the Supabase CLI, just after Pacific midnight with guides paused, before the app was deployed. |
+| `20261208000300_provider_dispatch_budget.sql` | #188 (PR #191) | Applied on 2026-12-09 with the Supabase CLI, in the same transaction right after the lifecycle migration. No generators were running and none had run since Pacific midnight, so no cutover hold was placed. |
 
 Add a row here whenever you apply a new migration.
+
+## Google-only sign-in (#129)
+
+Before disabling Email, check **Authentication → Users** for accounts that rely
+on email sign-in. If any exist, arrange for them to use Google before applying
+the change so they retain access.
+
+A Supabase project Owner or Administrator can disable **Email** under
+**Authentication → Sign In / Providers**. To apply the checked-in setting with
+the Supabase CLI, first preview the diff against the production project.
+
+```bash
+npx supabase@3.5.0 config diff --remote=<project-ref>
+```
+
+The only declared update should disable Email. Then run
+`npx supabase@3.5.0 config push --remote=<project-ref>` and review the change
+before confirming it. Keep Google enabled and leave **Allow new users to sign
+up** enabled so new Google users can still create accounts.
+
+After the change, verify that Email is disabled and Google is the only enabled
+provider. From a signed-out session on the live site, complete **Sign in with
+Google** and confirm you return to FlashForge signed in. If the change prevents
+an existing user from signing in, re-enable Email in the dashboard while the
+issue is investigated.
 
 ## Running SQL with the Supabase CLI
 
@@ -73,3 +114,7 @@ npx supabase db query --linked --project-ref <ref> -f supabase/migrations/<file>
    its expected value.
 6. When writing a check, run `set_config('request.jwt.claims', '{}', true)` before
    acting as `anon`. Otherwise `auth.uid()` is still the last simulated user.
+
+## Generator dispatch rollout (#188)
+
+Follow the [release checklist](../docs/RELEASE_CHECKLIST.md#generator-cancellation-188) before new Generator code reaches a deployed environment. Apply the lifecycle migration then the provider budget migration. The briefly held main-model budget, model-specific settings and durable ledger are described in [Architecture](../docs/ARCHITECTURE.md#the-ai-pipeline-libgeminits). Both were applied on 2026-12-09 (see the migration log), and the live site has run the new Generator code since the 2026-12-10 release.

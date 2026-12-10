@@ -1,8 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ANSWER_LIMITS, createItemScanner, generateStudyItems, minValidItems, mixedRequest, requestedCount } from '@/lib/gemini';
+import { ANSWER_LIMITS, createItemScanner, generateStudyItems as generate, minValidItems, mixedRequest, requestedCount } from '@/lib/gemini';
 import { lineUnits, pageUnits } from '@/lib/source-quotes';
 
 // Gemini is never called for real here: fetch is replaced by canned responses.
+
+// This suite replaces the provider transport. Exercise real reservation behavior
+// separately against the disposable PostgreSQL database.
+function generateStudyItems(text: string, type: Parameters<typeof generate>[1], options: Partial<Parameters<typeof generate>[2]> = {}) {
+  return generate(text, type, { beforeRequest: async () => {}, ...options });
+}
 
 interface SentRequest {
   model: string;
@@ -50,6 +56,37 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('generation cancellation', () => {
+  it('does not dispatch when cancelled during the async attempt claim', async () => {
+    const controller = new AbortController();
+    mockModel(() => reply(flashcards(10)));
+    const beforeRequest = vi.fn(async () => controller.abort());
+    await expect(generateStudyItems('Long synthetic study notes.', 'flashcard', {
+      beforeRequest, signal: controller.signal,
+    })).rejects.toMatchObject({ name: 'AbortError' });
+    expect(beforeRequest).toHaveBeenCalledTimes(1);
+    expect(sent).toEqual([]);
+  });
+
+  it('aborts an active provider call and never retries or falls back', async () => {
+    const controller = new AbortController();
+    let entered!: () => void;
+    const dispatched = new Promise<void>((resolve) => { entered = resolve; });
+    const fetchModel = vi.fn((_url: string, init: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init.signal!.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+        entered();
+      })
+    );
+    vi.stubGlobal('fetch', fetchModel);
+    const pending = generateStudyItems('Long synthetic study notes.', 'flashcard', { signal: controller.signal });
+    await dispatched;
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(fetchModel).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('question count (#65)', () => {
   it('asks for a few spares and the right minimum', () => {
     expect(requestedCount('flashcard', 10)).toBe(12);
@@ -64,12 +101,12 @@ describe('question count (#65)', () => {
   });
 
   it('asks the AI for the chosen count plus spares, and returns no more than the count', async () => {
-    mockModel(() => reply(flashcards(24)));
-    const { items, model } = await generateStudyItems('Some notes about cells.', 'flashcard', { count: 20 });
+    mockModel(() => reply(flashcards(60)));
+    const { items, model } = await generateStudyItems('Some notes about cells.', 'flashcard', { count: 50 });
     expect(sent).toHaveLength(1);
-    expect(sent[0].prompt).toContain('Produce exactly 24 items.');
-    expect(items).toHaveLength(20);
-    expect(items[19]).toEqual({ question: 'Clue number 20', answer: 'Term 20' });
+    expect(sent[0].prompt).toContain('Produce exactly 60 items.');
+    expect(items).toHaveLength(50);
+    expect(items[49]).toEqual({ question: 'Clue number 50', answer: 'Term 50' });
     expect(model).toBe('gemini-3.5-flash');
   });
 
@@ -77,6 +114,20 @@ describe('question count (#65)', () => {
     mockModel(() => reply([...flashcards(3), { question: 'Broken', answer: '<b>html</b>' }]));
     const { items } = await generateStudyItems('Some notes.', 'flashcard', { count: 5 });
     expect(items).toHaveLength(3);
+  });
+
+  it('gives a 50-card request more time and tries another model after a timeout', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    mockModel(({ model }) => {
+      if (model === 'gemini-3.5-flash') throw new DOMException('Timed out', 'TimeoutError');
+      return reply(flashcards(60));
+    });
+
+    const { items } = await generateStudyItems('Some notes about cells.', 'flashcard', { count: 50 });
+
+    expect(items).toHaveLength(50);
+    expect(timeout).toHaveBeenNthCalledWith(1, 75_000);
+    expect(sent.map(({ model }) => model)).toEqual(['gemini-3.5-flash', 'gemini-3.5-flash-lite']);
   });
 
   it('tries the next model when too few items are usable for the chosen count', async () => {

@@ -15,13 +15,15 @@ export type PdfPlan = { kind: 'pages'; pages: string[] } | { kind: 'file' } | { 
 const problem = (message: string): PdfPlan => ({ kind: 'problem', message });
 const MB = MAX_UPLOAD_BYTES / 1024 / 1024;
 
-export async function planPdfUpload(file: File, onProgress?: (done: number, total: number) => void): Promise<PdfPlan> {
+export async function planPdfUpload(file: File, onProgress?: (done: number, total: number) => void, signal?: AbortSignal): Promise<PdfPlan> {
   const canSendFile = file.size <= MAX_UPLOAD_BYTES;
 
   let pages: string[];
   try {
-    pages = await readPdfPages(file, onProgress);
+    pages = await readPdfPages(file, onProgress, signal);
+    signal?.throwIfAborted();
   } catch (err) {
+    signal?.throwIfAborted();
     if (err instanceof PdfReadError && err.reason === 'password') {
       return problem('This PDF is password protected. Remove the password and try again.');
     }
@@ -29,6 +31,10 @@ export async function planPdfUpload(file: File, onProgress?: (done: number, tota
       return problem(
         `This PDF has ${err.pageCount?.toLocaleString('en-US')} pages. The most we can read is ${MAX_PDF_PAGES.toLocaleString('en-US')}; try splitting it.`
       );
+    }
+    // Small PDFs can still go to the server if the browser reader fails to load (#132).
+    if (!canSendFile && err instanceof PdfReadError && err.reason === 'reader-unavailable') {
+      return problem("The PDF reader couldn't load. Check your connection and refresh the page, or paste the text.");
     }
     return canSendFile
       ? { kind: 'file' }

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { sortByDue } from '@/lib/due-dates';
+import type { ClassContentCategory } from '@/lib/classes-shared';
 
 // SERVER-ONLY (service-role client, which bypasses RLS). Assigning study sets
 // to classes (#56). A teacher can only assign sets they own to classes they
@@ -10,6 +11,9 @@ export interface ClassOption {
   classId: string;
   className: string;
   assignmentId: string | null;
+  category: ClassContentCategory | null;
+  allowSourceMaterial: boolean;
+  allowBack: boolean;
   dueAt: string | null;
 }
 
@@ -24,6 +28,9 @@ export interface ClassAssignment {
   setId: string;
   setTitle: string;
   studyType: string;
+  category: ClassContentCategory;
+  allowSourceMaterial: boolean;
+  allowBack: boolean;
   dueAt: string | null;
   createdAt: string;
 }
@@ -74,7 +81,7 @@ export async function getSetAssignments(
 
   const { data: assigned, error: assignedError } = await client
     .from('assignments')
-    .select('id, class_id, due_at')
+    .select('id, class_id, due_at, category, allow_source_material, allow_back')
     .eq('set_id', setId)
     .in(
       'class_id',
@@ -90,6 +97,9 @@ export async function getSetAssignments(
       classId: c.id,
       className: c.name,
       assignmentId: byClass.get(c.id)?.id ?? null,
+      category: byClass.get(c.id)?.category ?? null,
+      allowSourceMaterial: byClass.get(c.id)?.allow_source_material ?? false,
+      allowBack: byClass.get(c.id)?.allow_back ?? true,
       dueAt: byClass.get(c.id)?.due_at ?? null,
     })),
   };
@@ -106,7 +116,11 @@ export async function assignSet(
   setId: string,
   classIds: string[],
   dueAt: string | null,
-  client: SupabaseClient = supabaseAdmin
+  category: ClassContentCategory,
+  allowSourceMaterial: boolean,
+  allowBack: boolean,
+  client: SupabaseClient = supabaseAdmin,
+  onAssigned?: (post: { classId: string; postId: string }) => void,
 ): Promise<AssignResult> {
   if (!(await ownsSet(teacherId, setId, client))) return { ok: false, reason: 'set-not-found' };
 
@@ -122,10 +136,14 @@ export async function assignSet(
   const assigned: string[] = [];
   const alreadyAssigned: string[] = [];
   for (const classId of unique) {
-    const { error: insertError } = await client
+    const { data, error: insertError } = await client
       .from('assignments')
-      .insert({ class_id: classId, set_id: setId, due_at: dueAt });
-    if (!insertError) assigned.push(classId);
+      .insert({ class_id: classId, set_id: setId, due_at: dueAt, category, allow_source_material: allowSourceMaterial, allow_back: allowBack })
+      .select('id').single();
+    if (!insertError) {
+      assigned.push(classId);
+      onAssigned?.({ classId, postId: data.id });
+    }
     else if (insertError.code === '23505') alreadyAssigned.push(classId);
     else throw insertError;
   }
@@ -133,7 +151,7 @@ export async function assignSet(
 }
 
 async function withSetDetails(
-  rows: { id: string; class_id: string; set_id: string; due_at: string | null; created_at: string }[],
+  rows: { id: string; class_id: string; set_id: string; category: ClassContentCategory; allow_source_material: boolean; allow_back: boolean; due_at: string | null; created_at: string }[],
   client: SupabaseClient
 ): Promise<StudentAssignment[]> {
   if (rows.length === 0) return [];
@@ -146,12 +164,12 @@ async function withSetDetails(
   return rows.flatMap((r) => {
     const set = setById.get(r.set_id);
     return set
-      ? [{ id: r.id, classId: r.class_id, setId: r.set_id, setTitle: set.title, studyType: set.study_type, dueAt: r.due_at, createdAt: r.created_at }]
+      ? [{ id: r.id, classId: r.class_id, setId: r.set_id, setTitle: set.title, studyType: set.study_type, category: r.category ?? 'assignment', allowSourceMaterial: r.allow_source_material ?? false, allowBack: r.allow_back ?? true, dueAt: r.due_at, createdAt: r.created_at }]
       : [];
   });
 }
 
-const ASSIGNMENT_COLUMNS = 'id, class_id, set_id, due_at, created_at';
+const ASSIGNMENT_COLUMNS = 'id, class_id, set_id, category, allow_source_material, allow_back, due_at, created_at';
 
 // A class's assignments, soonest due first. Null if the class isn't the teacher's.
 export async function listClassAssignments(
@@ -168,6 +186,9 @@ export async function listClassAssignments(
     setId: a.setId,
     setTitle: a.setTitle,
     studyType: a.studyType,
+    category: a.category,
+    allowSourceMaterial: a.allowSourceMaterial,
+    allowBack: a.allowBack,
     dueAt: a.dueAt,
     createdAt: a.createdAt,
   }));
@@ -182,11 +203,68 @@ export async function updateAssignmentDue(
   client: SupabaseClient = supabaseAdmin
 ): Promise<boolean> {
   if (!(await ownsClass(teacherId, classId, client))) return false;
-  const { data, error } = await client
+  const update = client
     .from('assignments')
     .update({ due_at: dueAt })
     .eq('id', assignmentId)
+    .eq('class_id', classId);
+  if (dueAt !== null) update.neq('category', 'material');
+  const { data, error } = await update.select('id');
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+export async function updateAssignmentCategory(
+  teacherId: string,
+  classId: string,
+  assignmentId: string,
+  category: ClassContentCategory,
+  client: SupabaseClient = supabaseAdmin
+): Promise<{ category: ClassContentCategory; dueAt: string | null } | null> {
+  if (!(await ownsClass(teacherId, classId, client))) return null;
+  const { data, error } = await client
+    .from('assignments')
+    .update(category === 'material' ? { category, due_at: null } : { category })
+    .eq('id', assignmentId)
     .eq('class_id', classId)
+    .select('category, due_at')
+    .maybeSingle();
+  if (error) throw error;
+  return data ? { category: data.category, dueAt: data.due_at } : null;
+}
+
+export async function updateAssignmentSourceSharing(
+  teacherId: string,
+  classId: string,
+  assignmentId: string,
+  allowSourceMaterial: boolean,
+  client: SupabaseClient = supabaseAdmin
+): Promise<boolean> {
+  if (!(await ownsClass(teacherId, classId, client))) return false;
+  const { data, error } = await client
+    .from('assignments')
+    .update({ allow_source_material: allowSourceMaterial })
+    .eq('id', assignmentId)
+    .eq('class_id', classId)
+    .select('id');
+  if (error) throw error;
+  return (data ?? []).length > 0;
+}
+
+export async function updateAssignmentNavigation(
+  teacherId: string,
+  classId: string,
+  assignmentId: string,
+  allowBack: boolean,
+  client: SupabaseClient = supabaseAdmin
+): Promise<boolean> {
+  if (!(await ownsClass(teacherId, classId, client))) return false;
+  const { data, error } = await client
+    .from('assignments')
+    .update({ allow_back: allowBack })
+    .eq('id', assignmentId)
+    .eq('class_id', classId)
+    .neq('category', 'material')
     .select('id');
   if (error) throw error;
   return (data ?? []).length > 0;

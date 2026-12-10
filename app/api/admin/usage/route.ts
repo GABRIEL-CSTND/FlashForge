@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireRole } from '@/lib/roles';
 import { ADMIN_ROLES } from '@/lib/role-types';
-import { getGenerationLimits, getUsage, quotaDay } from '@/lib/admin';
+import { getGenerationLimits, getModelRequestLimit, getUsage, quotaDay } from '@/lib/admin';
 import { MAIN_MODEL_DAILY_QUOTA, MODEL_IDS } from '@/lib/gemini';
 import { errorResponse } from '@/lib/route-helpers';
 
@@ -13,14 +13,17 @@ const USAGE_DAYS = 14;
 export async function GET(req: NextRequest) {
   try {
     await requireRole(req, ADMIN_ROLES);
-    const [usage, limits] = await Promise.all([getUsage(USAGE_DAYS), getGenerationLimits()]);
+    const [usage, limits, configuredMainLimit] = await Promise.all([
+      getUsage(USAGE_DAYS), getGenerationLimits(), getModelRequestLimit(MODEL_IDS[0]),
+    ]);
+    const mainLimit = configuredMainLimit ?? MAIN_MODEL_DAILY_QUOTA;
     return NextResponse.json({
       today: quotaDay(new Date()),
       periodDays: USAGE_DAYS,
       // In the order they're tried: the main model first, then the backups.
       models: MODEL_IDS,
-      mainModelDailyQuota: MAIN_MODEL_DAILY_QUOTA,
-      // The daily limits per role (#63).
+      mainModelDailyQuota: Math.min(mainLimit, limits?.overall ?? mainLimit),
+      // The daily limits per person and across all roles (#63, #133).
       limits,
       ...usage,
     });

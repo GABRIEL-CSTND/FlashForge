@@ -14,7 +14,12 @@ const state = vi.hoisted(() => ({
   user: null as null | { id: string },
   set: null as null | Record<string, unknown>,
   cards: [] as Record<string, unknown>[],
+  assignment: null as null | { id: string; setId: string; category: string; allow_back: boolean },
+  assignmentError: false,
+  sharedSource: false,
+  sourceCalls: [] as { p_set_id: string; p_class_item_id: string | null }[],
   apiCalls: [] as { path: string; init: unknown }[],
+  renameCalls: [] as { id: string; title: string }[],
   apiResult: null as null | ApiResult,
   // For tests that make more than one call: answers each call by path.
   respond: null as null | ((path: string, init: unknown) => ApiResult | Promise<ApiResult>),
@@ -23,6 +28,7 @@ const state = vi.hoisted(() => ({
 
 vi.mock('next/navigation', () => ({
   useParams: () => ({ id: '00000000-0000-4000-8000-0000000000aa' }),
+  useSearchParams: () => new URLSearchParams(window.location.search),
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock('@/lib/auth', () => ({ useUser: () => ({ user: state.user, loading: false }) }));
@@ -33,12 +39,34 @@ vi.mock('@/components/ProfileProvider', () => ({
 vi.mock('@/components/AssignPanel', () => ({ default: ({ setTitle }: { setTitle: string }) => <div role="dialog">Assign {setTitle}</div> }));
 vi.mock('@/lib/supabase', () => ({
   supabase: {
+    rpc: async (_name: string, params: { p_set_id: string; p_class_item_id: string | null }) => {
+      state.sourceCalls.push(params);
+      const owner = state.user?.id === state.set?.user_id;
+      const shared = state.sharedSource && params.p_class_item_id === ASSIGNMENT;
+      return { data: owner || shared ? {
+        name: shared ? 'bio.pdf' : null,
+        quotes: state.cards.filter((card) => card.source_excerpt).map((card) => ({
+          id: card.id, excerpt: card.source_excerpt, location: card.source_location,
+        })),
+      } : null };
+    },
     from: (table: string) => ({
+      update: ({ title }: { title: string }) => ({
+        eq: async (_column: string, id: string) => {
+          state.renameCalls.push({ id, title });
+          return { error: null };
+        },
+      }),
       select: () => ({
-        eq: () =>
+        eq: (_column: string, id: string) =>
           table === 'flashcard_sets'
             ? { single: async () => ({ data: state.set, error: state.set ? null : { message: 'not found' } }) }
-            : { order: async () => ({ data: state.cards, error: null }) },
+            : table === 'assignments'
+              ? { eq: (_column: string, setId: string) => ({ maybeSingle: async () => ({
+                data: state.assignment?.id === id && state.assignment.setId === setId ? state.assignment : null,
+                error: state.assignmentError ? { message: 'settings unavailable' } : null,
+              }) }) }
+              : { order: async () => ({ data: state.cards, error: null }) },
       }),
     }),
   },
@@ -57,7 +85,12 @@ beforeEach(() => {
   state.user = { id: OWNER };
   state.set = { id: SET_ID, title: 'Photosynthesis', source_filename: 'bio.pdf', study_type: 'flashcard', user_id: OWNER };
   state.cards = [{ id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 }];
+  state.sharedSource = false;
+  state.assignment = { id: ASSIGNMENT, setId: SET_ID, category: 'assignment', allow_back: true };
+  state.assignmentError = false;
+  state.sourceCalls = [];
   state.apiCalls = [];
+  state.renameCalls = [];
   state.apiResult = null;
   state.respond = null;
   state.role = 'student';
@@ -70,6 +103,22 @@ afterEach(() => {
 });
 
 describe('study set page', () => {
+  it('rejects an overlong name and lets the owner save a corrected name', async () => {
+    render(<SetPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Rename this set' }));
+    const field = screen.getByRole('textbox', { name: 'Study guide name' });
+    fireEvent.change(field, { target: { value: 'x'.repeat(257) } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    expect(screen.getByRole('alert').textContent).toBe('Name must be 256 characters or fewer.');
+    expect(field.getAttribute('aria-invalid')).toBe('true');
+    expect(state.renameCalls).toEqual([]);
+
+    fireEvent.change(field, { target: { value: '  Biology notes  ' } });
+    fireEvent.click(screen.getByRole('button', { name: /^Save$/ }));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Study guide name' })).toBeNull());
+    expect(state.renameCalls).toEqual([{ id: SET_ID, title: 'Biology notes' }]);
+  });
+
   it('lets the owner edit cards and shows the saved cards afterwards', async () => {
     state.apiResult = {
       ok: true,
@@ -105,6 +154,64 @@ describe('study set page', () => {
     expect(screen.getByRole('heading', { name: 'Edit cards' })).toBeTruthy();
   });
 
+  it('stays in the Enter cards tab on the set page across consecutive card saves without switching back to study view, keeping returned card ids (#105)', async () => {
+    const NEW_1 = '00000000-0000-4000-8000-000000000099';
+    const NEW_2 = '00000000-0000-4000-8000-00000000009a';
+    let call = 0;
+    state.respond = () => {
+      call += 1;
+      return {
+        ok: true,
+        status: 200,
+        data: {
+          cards:
+            call === 1
+              ? [
+                  { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 },
+                  { id: NEW_1, question: 'Gas released', answer: 'Oxygen', options: null, position: 1 },
+                ]
+              : [
+                  { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll', options: null, position: 0 },
+                  { id: NEW_1, question: 'Gas released', answer: 'Oxygen', options: null, position: 1 },
+                  { id: NEW_2, question: 'Fluid inside chloroplast', answer: 'Stroma', options: null, position: 2 },
+                ],
+        },
+      };
+    };
+    render(<SetPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit cards' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Enter cards' }));
+
+    fireEvent.change(screen.getByLabelText('Question / Definition'), { target: { value: 'Gas released' } });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), { target: { value: 'Oxygen' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    expect((await screen.findByTestId('card-saved-badge')).textContent).toContain('Card saved!');
+    expect(screen.getByRole('tab', { name: 'Enter cards' }).getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Edit cards' })).toBeTruthy();
+    expect(screen.getByTestId('card-counter').textContent).toBe('2 cards');
+
+    fireEvent.change(screen.getByLabelText('Question / Definition'), { target: { value: 'Fluid inside chloroplast' } });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), { target: { value: 'Stroma' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    await waitFor(() => expect(state.apiCalls).toHaveLength(2));
+    expect(state.apiCalls[1]).toEqual({
+      path: `/api/sets/${SET_ID}/cards`,
+      init: {
+        method: 'PUT',
+        body: {
+          cards: [
+            { id: CARD, question: 'Pigment that absorbs light', answer: 'Chlorophyll' },
+            { id: NEW_1, question: 'Gas released', answer: 'Oxygen' },
+            { question: 'Fluid inside chloroplast', answer: 'Stroma' },
+          ],
+        },
+      },
+    });
+    expect(screen.getByTestId('card-counter').textContent).toBe('3 cards');
+  });
+
   it.each([['teacher'], ['admin']])('offers a %s who owns the set "Assign to class"', async (role) => {
     state.role = role;
     render(<SetPage />);
@@ -129,6 +236,46 @@ describe('study set page', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit cards' })).toBeNull());
     expect(screen.queryByRole('button', { name: 'Rename this set' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Assign to class' })).toBeNull();
+  });
+});
+
+describe('assignment navigation (#102)', () => {
+  beforeEach(() => {
+    state.user = { id: STUDENT };
+    state.assignment!.allow_back = false;
+  });
+
+  it('uses the class setting even when the address asks to allow going back', async () => {
+    window.history.replaceState(null, '', `/sets/${SET_ID}?assignment=${ASSIGNMENT}&allowBack=true`);
+    state.cards.push({ id: 'second-card', question: 'Plants give off this gas', answer: 'Oxygen', options: null, position: 1 });
+    render(<SetPage />);
+    expect(await screen.findByText('Forward-only ·')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(screen.getByText('Card 2 of 2')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Previous/ })).toBeNull();
+  });
+
+  it.each(['unreadable', 'wrong set', 'wrong category', 'request failed', 'malformed'])(
+    'blocks a class exam link when the assignment is %s', async (problem) => {
+      const token = problem === 'malformed' ? 'bad-id' : ASSIGNMENT;
+      window.history.replaceState(null, '', `/sets/${SET_ID}?assignment=${token}`);
+      if (problem === 'unreadable') state.assignment = null;
+      if (problem === 'wrong set') state.assignment!.setId = 'another-set';
+      if (problem === 'wrong category') state.assignment!.category = 'material';
+      if (problem === 'request failed') state.assignmentError = true;
+      render(<SetPage />);
+      expect(await screen.findByRole('alert')).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Flip the card' })).toBeNull();
+      expect(state.sourceCalls).toEqual([]);
+    }
+  );
+
+  it('keeps review available when a former assessment is opened as a learning material', async () => {
+    state.assignment!.category = 'material';
+    window.history.replaceState(null, '', `/sets/${SET_ID}?material=${ASSIGNMENT}`);
+    render(<SetPage />);
+    expect(await screen.findByRole('button', { name: '← Previous' })).toBeTruthy();
+    expect(screen.queryByText('Forward-only ·')).toBeNull();
   });
 });
 
@@ -268,6 +415,18 @@ describe('saving study results (#57)', () => {
 describe('where a saved card came from', () => {
   const QUOTE = 'Chlorophyll is the pigment that absorbs light.';
   const flipCard = async () => fireEvent.click(await screen.findByRole('button', { name: /^Flip the card$/ }));
+
+  it.each([false, true])('shows source material only when a class share permits it (%s)', async (allowed) => {
+    state.user = { id: STUDENT };
+    state.sharedSource = allowed;
+    state.cards[0].source_excerpt = QUOTE;
+    window.history.replaceState(null, '', `/sets/${SET_ID}?assignment=${ASSIGNMENT}`);
+    render(<SetPage />);
+    await flipCard();
+    expect(state.sourceCalls).toEqual([{ p_set_id: SET_ID, p_class_item_id: ASSIGNMENT }]);
+    expect(!!screen.queryByRole('button', { name: 'View source file' })).toBe(allowed);
+    expect(!!screen.queryByText(/the pigment that absorbs light/)).toBe(allowed);
+  });
 
   it('shows the saved quote and its page once the card is flipped', async () => {
     state.cards = [

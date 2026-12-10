@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 type Option = { classId: string; className: string; assignmentId: string | null; dueAt: string | null };
@@ -44,6 +44,18 @@ vi.mock('@/lib/api-client', async (importOriginal) => {
 import AssignPanel from '@/components/AssignPanel';
 import { toLocalInputValue } from '@/lib/due-dates';
 
+beforeAll(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+    close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+  });
+});
+afterAll(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility');
+});
+
 const onClose = vi.fn();
 const panel = () => render(<AssignPanel setId="s1" setTitle="Photosynthesis" onClose={onClose} />);
 const checkbox = (name: string) => screen.getByRole('checkbox', { name: new RegExp(name) }) as HTMLInputElement;
@@ -68,7 +80,7 @@ describe('AssignPanel', () => {
     expect(await screen.findByRole('checkbox', { name: /Bio 101/ })).toBeTruthy();
     expect(checkbox('Chem').checked).toBe(true);
     expect(checkbox('Chem').disabled).toBe(true);
-    expect(checkbox('Chem').closest('label')!.textContent).toMatch(/Assigned · due /);
+    expect(checkbox('Chem').closest('label')!.textContent).toMatch(/Assignment · due /);
     expect(screen.getByRole('button', { name: 'Assign' }).hasAttribute('disabled')).toBe(true);
   });
 
@@ -81,7 +93,7 @@ describe('AssignPanel', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
 
     expect((await screen.findByRole('status')).textContent).toBe('Assigned to Bio 101 and Bio 102.');
-    expect(state.calls.find((c) => c.method === 'POST')?.body).toEqual({ classIds: ['c1', 'c2'], dueAt: new Date(due).toISOString() });
+    expect(state.calls.find((c) => c.method === 'POST')?.body).toEqual({ classIds: ['c1', 'c2'], category: 'assignment', dueAt: new Date(due).toISOString(), allowSourceMaterial: false, allowBack: true });
     await waitFor(() => expect(checkbox('Bio 101').disabled).toBe(true));
   });
 
@@ -90,7 +102,32 @@ describe('AssignPanel', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /Bio 101/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
     await screen.findByRole('status');
-    expect(state.calls.find((c) => c.method === 'POST')?.body).toEqual({ classIds: ['c1'], dueAt: null });
+    expect(state.calls.find((c) => c.method === 'POST')?.body).toEqual({ classIds: ['c1'], category: 'assignment', dueAt: null, allowSourceMaterial: false, allowBack: true });
+  });
+
+  it('can post a quiz with going back disabled', async () => {
+    panel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Bio 101/ }));
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'quiz' } });
+    const back = screen.getByRole('checkbox', { name: 'Allow going back' }) as HTMLInputElement;
+    expect(back.checked).toBe(true);
+    fireEvent.click(back);
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    await screen.findByRole('status');
+    expect(state.calls.find((c) => c.method === 'POST')?.body).toMatchObject({ category: 'quiz', allowBack: false });
+  });
+
+  it('omits the due date when sharing a learning material', async () => {
+    panel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Bio 101/ }));
+    fireEvent.change(screen.getByLabelText('Due date (optional)'), { target: { value: nextWeekLocal() } });
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'material' } });
+    fireEvent.click(screen.getByRole('checkbox', { name: /Share source material with students/ }));
+    expect(screen.queryByLabelText('Due date (optional)')).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Allow going back' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Assign' }));
+    await screen.findByRole('status');
+    expect(state.calls.find((c) => c.method === 'POST')?.body).toEqual({ classIds: ['c1'], category: 'material', dueAt: null, allowSourceMaterial: true });
   });
 
   it('refuses a due date in the past without calling the server', async () => {
@@ -118,11 +155,51 @@ describe('AssignPanel', () => {
     expect(screen.queryByRole('button', { name: 'Assign' })).toBeNull();
   });
 
+  it.each([false, true])('wraps across visible enabled controls (checkVisibility available: %s)', async (native) => {
+    // jsdom has no layout. Supply geometry only for the missing API case.
+    const layout = vi.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(
+      () => [new DOMRect()] as unknown as DOMRectList,
+    );
+    const visibility = vi.fn(() => true);
+    if (native) Object.defineProperty(HTMLElement.prototype, 'checkVisibility', { configurable: true, value: visibility });
+    panel();
+    const dialog = screen.getByRole('dialog', { name: 'Assign to class' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(document.activeElement).toBe(close);
+    expect(dialog.getAttribute('aria-describedby')).toBe(screen.getByText('Photosynthesis').id);
+
+    await screen.findByRole('checkbox', { name: /Bio 101/ });
+    const category = screen.getByLabelText('Category');
+    const tail = document.createElement('div');
+    tail.innerHTML = '<button hidden>Hidden</button><span inert><button>Inert</button></span><button disabled>Disabled</button><input type="hidden">';
+    dialog.append(tail);
+    expect(fireEvent.keyDown(close, { key: 'Tab' })).toBe(false);
+    expect(document.activeElement).toBe(category);
+    expect(fireEvent.keyDown(category, { key: 'Tab', shiftKey: true })).toBe(false);
+    expect(document.activeElement).toBe(close);
+    if (native) expect(visibility).toHaveBeenCalledWith({ checkVisibilityCSS: true });
+    layout.mockRestore();
+    Reflect.deleteProperty(HTMLElement.prototype, 'checkVisibility');
+  });
+
+  it('restores the opener after dismissing and discards unsubmitted selections', async () => {
+    const opener = render(<button>Assign this set</button>).getByRole('button');
+    opener.focus();
+    const first = panel();
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Bio 101/ }));
+    first.unmount();
+    expect(document.activeElement).toBe(opener);
+    expect(state.calls.some((call) => call.method === 'POST')).toBe(false);
+
+    panel();
+    expect((await screen.findByRole('checkbox', { name: /Bio 101/ }) as HTMLInputElement).checked).toBe(false);
+  });
+
   it('closes with the Close button or Escape', async () => {
     panel();
     await screen.findByRole('checkbox', { name: /Bio 101/ });
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(onClose).toHaveBeenCalledTimes(2);
   });
 });

@@ -12,9 +12,22 @@ vi.mock('@/lib/gemini', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/gemini')>();
   return {
     ...actual,
-    generateStudyItems: vi.fn((_text: string, _type: string, opts: { onRequest: (m: string) => void }) =>
-      gemini.run!(opts.onRequest)
-    ),
+    generateStudyItems: vi.fn(async (_text: string, _type: string, opts: {
+      beforeRequest: (model: string) => Promise<void>;
+      onRequest: (model: string) => void;
+    }) => {
+      let dispatched = Promise.resolve();
+      try {
+        return await gemini.run!(model => {
+          dispatched = dispatched.then(async () => {
+            await opts.beforeRequest(model);
+            opts.onRequest(model);
+          });
+        });
+      } finally {
+        await dispatched;
+      }
+    }),
   };
 });
 const fake = vi.hoisted(() => ({ current: null as null | ReturnType<typeof import('@/test-utils/fake-supabase').createFakeSupabase> }));
@@ -28,7 +41,7 @@ vi.mock('@/lib/supabase-admin', () => ({
 
 import { NextRequest } from 'next/server';
 import { POST } from '@/app/api/generate/route';
-import { GeminiError } from '@/lib/gemini';
+import { generateStudyItems, GeminiError } from '@/lib/gemini';
 import { PROGRESS_MIME, readGeneration, type StepEvent } from '@/lib/generation-progress';
 
 const STUDENT = { id: fakeUuid(), email: 'sam@example.com' };
@@ -46,12 +59,19 @@ beforeEach(() => {
     tables: { profiles: { unique: [['id']] }, generation_logs: { unique: [['id']] } },
     users: { sam: STUDENT },
     rpc: {
+      reserve_legacy_provider_attempt: (args, db) => {
+        const log = db.rows.generation_logs.find(row => row.id === args.p_log_id)!;
+        const requests = log.requests as Record<string, number>;
+        const model = String(args.p_model);
+        requests[model] = (requests[model] ?? 0) + 1;
+        return { status: 'claimed', resets_at: new Date(Date.now() + 86_400_000).toISOString() };
+      },
       start_generation: (args, db) => {
         const id = db.rows.generation_logs.length + 1;
         const row = { id, user_id: args.p_user_id, role: args.p_role, study_type: args.p_study_type };
         if (limit.refuse) {
           db.rows.generation_logs.push({ ...row, success: false, error_kind: 'limit' });
-          return { allowed: false, limit: 5, resets_at: '2026-10-24T07:00:00+00:00' };
+          return { allowed: false, limit: 5, reason: 'overall', resets_at: '2026-10-24T07:00:00+00:00' };
         }
         db.rows.generation_logs.push({ ...row, success: null, error_kind: null, model: null, requests: {} });
         return { allowed: true, id, limit: 5 };
@@ -119,12 +139,20 @@ describe('/api/generate progress', () => {
     expect(outcome.status).toBe(200);
   });
 
-  it('sends only the refusal when the daily limit is reached', async () => {
+  it('sends the shared-cap refusal and its reset time before generating any cards', async () => {
     limit.refuse = true;
+    vi.mocked(generateStudyItems).mockClear();
     const { steps, outcome } = await withProgress(LONG_TEXT);
     expect(steps).toEqual([]);
-    expect(outcome.status).toBe(429);
-    expect(outcome.body).toEqual(expect.objectContaining({ limit: 5 }));
+    expect(outcome).toEqual({
+      status: 429,
+      body: {
+        error: 'FlashForge has reached its shared daily limit for AI study guides.',
+        limit: 5,
+        resetsAt: '2026-10-24T07:00:00+00:00',
+      },
+    });
+    expect(generateStudyItems).not.toHaveBeenCalled();
   });
 
   it('passes an AI failure on with its own status and message', async () => {
@@ -153,7 +181,7 @@ describe('/api/generate progress', () => {
     ]);
   });
 
-  it('logs the real outcome even when the browser leaves before the guide is ready', async () => {
+  it('accounts for a dispatched request and keeps History when the connection drops', async () => {
     let release!: () => void;
     const aiWorking = new Promise<void>((resolve) => (release = resolve));
     gemini.run = async (onRequest) => {
@@ -163,21 +191,21 @@ describe('/api/generate progress', () => {
     };
     const res = await request(LONG_TEXT, { accept: PROGRESS_MIME, authorization: 'Bearer sam' });
     const reader = res.body!.getReader();
-    // Read up to the "writing" step, then leave, like closing the page.
+    // Read up to the writing step, then drop the transport without a cancel command.
     let received = '';
     while (!received.includes('"writing"')) received += new TextDecoder().decode((await reader.read()).value);
     await reader.cancel();
 
     // The response is over, so the usage log starts now, while the AI is still working.
     const logging = Promise.all(pending.callbacks.map((fn) => fn()));
-    await new Promise((resolve) => setTimeout(resolve, 20));
     expect(fake.current!.db.rows.generation_logs).toEqual([expect.objectContaining({ success: null })]);
 
     release();
     await logging;
     expect(fake.current!.db.rows.generation_logs).toEqual([
-      expect.objectContaining({ user_id: STUDENT.id, success: true, error_kind: null, model: FIRST, requests: { [FIRST]: 1 } }),
+      expect.objectContaining({ user_id: STUDENT.id, success: true, error_kind: null, requests: { [FIRST]: 1 } }),
     ]);
+    expect(fake.current!.db.rows.guide_history).toEqual([expect.objectContaining({ user_id: STUDENT.id, items: ITEMS })]);
   });
 
   it('answers with plain JSON, exactly as before, when progress is not asked for', async () => {

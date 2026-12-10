@@ -205,11 +205,22 @@ export async function getUsage(
   };
 }
 
-// The daily limits per role (#63), as admins last set them.
+// The daily limits per person and across all roles, as admins last set them.
 export async function getGenerationLimits(client: SupabaseClient = supabaseAdmin): Promise<GenerationLimits | null> {
   const { data, error } = await client.from('app_settings').select('value').eq('key', 'generation_limits').maybeSingle();
   if (error) throw error;
   return data ? parseGenerationLimits(data.value) : null;
+}
+
+export async function getModelRequestLimit(model: string, client: SupabaseClient = supabaseAdmin): Promise<number | null> {
+  const { data, error } = await client.from('app_settings').select('value').eq('key', 'provider_request_limits').maybeSingle();
+  if (error) throw error;
+  const value: unknown = data?.value?.[model];
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error('Invalid provider model limit');
+  }
+  return value;
 }
 
 // public.admin_set_generation_limits() checks the actor is an admin, validates

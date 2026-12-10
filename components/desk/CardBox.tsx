@@ -5,6 +5,9 @@ import { usePathname } from 'next/navigation';
 import { useUser } from '@/lib/auth';
 import { useProfile } from '@/components/ProfileProvider';
 import { canUseTeacherTools, type Role } from '@/lib/role-types';
+import FullscreenToggle from './FullscreenToggle';
+import NotificationBell from './NotificationBell';
+import ActivityNotificationBell from './ActivityNotificationBell';
 
 export interface CardBoxTab {
   label: string;
@@ -60,7 +63,9 @@ export default function CardBox() {
           })}
         </ul>
       )}
-      <div className="card-box-front relative rounded-xl px-4 py-2.5 sm:px-6 sm:py-3.5">
+      {/* Play live (#26) is on the box's front, for everyone: a sixth divider
+          tab wouldn't fit a phone. */}
+      <div className="card-box-front relative flex items-center justify-between gap-3 rounded-xl px-4 py-2.5 sm:px-6 sm:py-3.5">
         <Link
           href="/"
           title="Make a new study guide"
@@ -68,6 +73,20 @@ export default function CardBox() {
         >
           FlashForge
         </Link>
+        <div className="flex items-center gap-2">
+          {user && (profile?.role === 'admin' || profile?.role === 'teacher')
+            ? <ActivityNotificationBell key={`${profile.role}:${user.id}`} role={profile.role} />
+            : <NotificationBell />}
+          <Link
+            href="/play"
+            aria-current={isActive(pathname, '/play') ? 'page' : undefined}
+            title="Quiz your friends at the same time"
+            className={`${isActive(pathname, '/play') ? 'brass' : 'brass-ring'} inline-flex min-h-9 items-center whitespace-nowrap rounded-md px-3 text-sm font-semibold`}
+          >
+            Play live
+          </Link>
+          <FullscreenToggle />
+        </div>
       </div>
     </nav>
   );

@@ -232,3 +232,189 @@ describe('CardEditor: mixed quiz (#69)', () => {
     ]);
   });
 });
+
+describe('CardEditor: stay in the tab where cards are entered (#105)', () => {
+  it('stays locked on the Enter cards tab across multiple consecutive card additions, keeps returned ids on new cards, resets inputs, returns focus to the first input, and increments the card counter with a "Card saved!" confirmation', async () => {
+    const NEW_ID_1 = '00000000-0000-4000-8000-00000000000f';
+    const NEW_ID_2 = '00000000-0000-4000-8000-000000000010';
+    onSave
+      .mockResolvedValueOnce({
+        ok: true,
+        cards: [
+          ...FLASH,
+          { id: NEW_ID_1, question: 'Organelle that produces ATP', answer: 'Mitochondria', options: null },
+        ],
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        cards: [
+          ...FLASH,
+          { id: NEW_ID_1, question: 'Organelle that produces ATP', answer: 'Mitochondria', options: null },
+          { id: NEW_ID_2, question: 'Site of protein synthesis', answer: 'Ribosome', options: null },
+        ],
+      });
+
+    render(<CardEditor studyType="flashcard" cards={FLASH} onSave={onSave} onCancel={onCancel} />);
+
+    // All cards tab points at an existing tabpanel
+    const allTab = screen.getByRole('tab', { name: 'All cards (3)' });
+    const allPanel = screen.getByRole('tabpanel', { name: 'All cards (3)' });
+    expect(allPanel.getAttribute('id')).toBe(allTab.getAttribute('aria-controls'));
+
+    // Initially 3 cards
+    expect(screen.getByTestId('card-counter').textContent).toBe('3 cards');
+
+    // Switch to the "Enter cards" tab
+    const enterTab = screen.getByRole('tab', { name: 'Enter cards' });
+    fireEvent.click(enterTab);
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+    const enterPanel = screen.getByRole('tabpanel', { name: 'Enter cards' });
+    expect(enterPanel.getAttribute('id')).toBe(enterTab.getAttribute('aria-controls'));
+
+    const questionInput = screen.getByLabelText('Question / Definition') as HTMLTextAreaElement;
+    const answerInput = screen.getByLabelText('Answer / Term') as HTMLInputElement;
+
+    // 1st consecutive card entry
+    fireEvent.change(questionInput, { target: { value: 'Organelle that produces ATP' } });
+    fireEvent.change(answerInput, { target: { value: 'Mitochondria' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Enter a new card' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    expect(onSave).toHaveBeenLastCalledWith(
+      [
+        { id: FLASH[0].id, question: FLASH[0].question, answer: FLASH[0].answer },
+        { id: FLASH[1].id, question: FLASH[1].question, answer: FLASH[1].answer },
+        { id: FLASH[2].id, question: FLASH[2].question, answer: FLASH[2].answer },
+        { question: 'Organelle that produces ATP', answer: 'Mitochondria' },
+      ],
+      { keepOpen: true }
+    );
+
+    // Active tab stays locked on "Enter cards" (no redirect or view switch)
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+    expect(onCancel).not.toHaveBeenCalled();
+
+    // Inputs are reset to empty
+    expect(questionInput.value).toBe('');
+    expect(answerInput.value).toBe('');
+
+    // Focus automatically returned to the first input field
+    expect(document.activeElement).toBe(questionInput);
+
+    // Inline confirmation badge and incremented counter (3 -> 4 cards)
+    expect(screen.getByTestId('card-saved-badge').textContent).toContain('Card saved!');
+    expect(screen.getByTestId('card-counter').textContent).toBe('4 cards');
+    expect(screen.getByRole('tab', { name: 'All cards (4)' })).toBeTruthy();
+
+    // 2nd consecutive card entry back-to-back: the 1st added card is now sent with its saved id
+    fireEvent.change(questionInput, { target: { value: 'Site of protein synthesis' } });
+    fireEvent.change(answerInput, { target: { value: 'Ribosome' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2));
+    expect(onSave).toHaveBeenLastCalledWith(
+      [
+        { id: FLASH[0].id, question: FLASH[0].question, answer: FLASH[0].answer },
+        { id: FLASH[1].id, question: FLASH[1].question, answer: FLASH[1].answer },
+        { id: FLASH[2].id, question: FLASH[2].question, answer: FLASH[2].answer },
+        { id: NEW_ID_1, question: 'Organelle that produces ATP', answer: 'Mitochondria' },
+        { question: 'Site of protein synthesis', answer: 'Ribosome' },
+      ],
+      { keepOpen: true }
+    );
+
+    // Still on the Enter cards tab, inputs reset, focus on first input, counter at 5 cards
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+    expect(questionInput.value).toBe('');
+    expect(answerInput.value).toBe('');
+    expect(document.activeElement).toBe(questionInput);
+    expect(screen.getByTestId('card-saved-badge').textContent).toContain('Card saved!');
+    expect(screen.getByTestId('card-counter').textContent).toBe('5 cards');
+  });
+
+  it('builds the Save card request from the last saved cards so unsaved edits in All cards stay unsaved and Cancel still discards them', async () => {
+    const NEW_ID = '00000000-0000-4000-8000-00000000000f';
+    onSave.mockResolvedValueOnce({
+      ok: true,
+      cards: [
+        ...FLASH,
+        { id: NEW_ID, question: 'Organelle that produces ATP', answer: 'Mitochondria', options: null },
+      ],
+    });
+
+    render(<CardEditor studyType="flashcard" cards={FLASH} onSave={onSave} onCancel={onCancel} />);
+
+    // Edit card 3 in All cards without saving
+    fireEvent.change(questionOf(3), { target: { value: 'Unsaved edit to card 3' } });
+
+    // Switch to Enter cards and save a new card
+    fireEvent.click(screen.getByRole('tab', { name: 'Enter cards' }));
+    fireEvent.change(screen.getByLabelText('Question / Definition'), {
+      target: { value: 'Organelle that produces ATP' },
+    });
+    fireEvent.change(screen.getByLabelText('Answer / Term'), {
+      target: { value: 'Mitochondria' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1));
+    // Sent the last saved Card 3 question, NOT the unsaved edit from All cards
+    expect(onSave).toHaveBeenLastCalledWith(
+      [
+        { id: FLASH[0].id, question: FLASH[0].question, answer: FLASH[0].answer },
+        { id: FLASH[1].id, question: FLASH[1].question, answer: FLASH[1].answer },
+        { id: FLASH[2].id, question: FLASH[2].question, answer: FLASH[2].answer },
+        { question: 'Organelle that produces ATP', answer: 'Mitochondria' },
+      ],
+      { keepOpen: true }
+    );
+
+    // Switch back to All cards: the unsaved edit on Card 3 is still in the draft,
+    // and Cancel still asks before discarding it.
+    fireEvent.click(screen.getByRole('tab', { name: 'All cards (4)' }));
+    expect(questionOf(3).value).toBe('Unsaved edit to card 3');
+    expect(questionOf(4).value).toBe('Organelle that produces ATP');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(confirmMock).toHaveBeenCalledWith('Discard your changes to these cards?');
+    expect(onCancel).toHaveBeenCalled();
+  });
+
+  it('keeps the active tab and input values if validation or saving fails', async () => {
+    render(<CardEditor studyType="flashcard" cards={FLASH} onSave={onSave} onCancel={onCancel} initialTab="enter" />);
+    const enterTab = screen.getByRole('tab', { name: 'Enter cards' });
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+
+    const questionInput = screen.getByLabelText('Question / Definition') as HTMLTextAreaElement;
+    fireEvent.change(questionInput, { target: { value: 'Missing answer card' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save card' }));
+
+    expect(screen.getByRole('alert').textContent).toBe('Card 4: write an answer.');
+    expect(onSave).not.toHaveBeenCalled();
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+    expect(questionInput.value).toBe('Missing answer card');
+    expect(screen.getByTestId('card-counter').textContent).toBe('3 cards');
+  });
+
+  it('supports roving tabIndex and ArrowLeft/ArrowRight navigation in the CardEditor tablist (#210)', () => {
+    render(<CardEditor studyType="flashcard" cards={FLASH} onSave={onSave} onCancel={onCancel} />);
+    const editTab = screen.getByRole('tab', { name: 'All cards (3)' });
+    const enterTab = screen.getByRole('tab', { name: 'Enter cards' });
+
+    expect(editTab.tabIndex).toBe(0);
+    expect(enterTab.tabIndex).toBe(-1);
+
+    editTab.focus();
+    fireEvent.keyDown(editTab, { key: 'ArrowRight' });
+    expect(enterTab.getAttribute('aria-selected')).toBe('true');
+    expect(enterTab.tabIndex).toBe(0);
+    expect(editTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(enterTab);
+
+    fireEvent.keyDown(enterTab, { key: 'ArrowLeft' });
+    expect(editTab.getAttribute('aria-selected')).toBe('true');
+    expect(editTab.tabIndex).toBe(0);
+    expect(enterTab.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(editTab);
+  });
+});

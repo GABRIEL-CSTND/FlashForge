@@ -9,10 +9,11 @@ import { speak, stopSpeaking, useAutoRead, useCanSpeak } from '@/lib/speech';
 import { matchRounds, type FlashcardMode, type StudyMode } from '@/lib/study-types';
 import { cardSpeech, isCorrect, reportAnswer, sameTerm, type CardAnswer, type FlashcardMark, type Interaction, type StudyItem, type StudyResult } from './logic';
 import MatchBoard from './MatchBoard';
+import PileModal from './PileModal';
 import SourceNote from './SourceNote';
 import StudyTools from './StudyTools';
 import TypedForm from './TypedForm';
-import { DeskHeader, TypedVerdictLine } from './parts';
+import { DeskHeader, PreviousCardButton, TypedVerdictLine } from './parts';
 import { clueSize, termSize } from './sizes';
 
 type Pile = FlashcardMark;
@@ -42,6 +43,7 @@ const freshDeck = (count: number): DeckState => ({
 export interface FlashcardDeskProps {
   title: string;
   cards: StudyItem[];
+  allowBack?: boolean;
   onFinish?: () => void;
   onExit?: () => void;
   // Shows the pencil, which opens the card editor.
@@ -63,9 +65,21 @@ export interface FlashcardDeskProps {
 // Flip and sort the card by clicking a pile or with ← and →, type the term on
 // the card, or match a round of up to five. At the end, the Missed it pile
 // deals its cards again for practice.
+// Keeps completed and active Match rounds frozen while new cards stream in,
+// partitioning only the cards after the locked boundary.
+function extendMatchRounds(prev: [number, number][], pos: number, total: number, lockActive: boolean): [number, number][] {
+  if (!lockActive) return matchRounds(total);
+  const active = prev.find(([start]) => start === pos);
+  const lockedEnd = active ? active[1] : pos;
+  const kept = prev.filter(([, end]) => end <= lockedEnd);
+  const tail = matchRounds(Math.max(0, total - lockedEnd)).map(([a, b]): [number, number] => [lockedEnd + a, lockedEnd + b]);
+  return [...kept, ...tail];
+}
+
 export default function FlashcardDesk({
   title,
   cards,
+  allowBack = true,
   onFinish,
   onExit,
   onEdit,
@@ -79,6 +93,7 @@ export default function FlashcardDesk({
   const count = cards.length;
   const [mode, setMode] = useState<FlashcardMode>('flip');
   const [deck, setDeck] = useState<DeckState>(() => freshDeck(count));
+  const [rounds, setRounds] = useState<[number, number][]>(() => matchRounds(count));
   // Cards can arrive while the student is already studying (the AI is still writing
   // the deck): each new one goes to the back of the deck, so the session just gets
   // longer. Done during render, so the new card is never drawn without its place.
@@ -86,9 +101,15 @@ export default function FlashcardDesk({
   if (count > seen) {
     setSeen(count);
     setDeck((d) => ({ ...d, order: [...d.order, ...Array.from({ length: count - seen }, (_, k) => seen + k)] }));
+    // The deck's new length: the whole set on a first pass, or the Missed it
+    // cards plus the new ones in practice.
+    setRounds((prev) => extendMatchRounds(prev, deck.pos, deck.order.length + count - seen, mode === 'match'));
   }
-  // The first time through: what was done with each card, for the score.
+  // Answers from the current pass, for review and for scoring the first pass.
   const [answers, setAnswers] = useState<Record<number, CardAnswer>>({});
+  // Review changes the card in the middle without moving the answer position.
+  const [reviewPos, setReviewPos] = useState<number | null>(null);
+  const [reviewFlipped, setReviewFlipped] = useState(false);
   const [flipped, setFlipped] = useState(false);
   // The back of the current card has been shown, so it keeps its words while
   // it turns back over.
@@ -96,14 +117,20 @@ export default function FlashcardDesk({
   const [lifted, setLifted] = useState(false);
   // Type mode: the current card's checked answer.
   const [checked, setChecked] = useState<CardAnswer | null>(null);
+  const [draft, setDraft] = useState('');
   // The card on its way to a pile keeps its words until it lands.
   const [flying, setFlying] = useState<number | null>(null);
+  // Which pile ("got" or "missed") is currently open in the inspection modal.
+  const [viewingPile, setViewingPile] = useState<Pile | null>(null);
   // Bumped on every restart and every new pass, so typed cards and Match
   // rounds start fresh.
   const [run, setRun] = useState(0);
+  const [focusMatch, setFocusMatch] = useState(false);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const doneRef = useRef<HTMLElement>(null);
   const nextRef = useRef<HTMLButtonElement>(null);
+  const flipButtonRef = useRef<HTMLButtonElement | null>(null);
+  const viewButtonRefs = useRef<Partial<Record<Pile, HTMLButtonElement | null>>>({});
   const doneId = useId();
 
   useEffect(() => {
@@ -121,28 +148,32 @@ export default function FlashcardDesk({
   const interaction: Interaction = mode === 'type' ? 'typed' : mode === 'match' ? 'match' : 'flip';
   const studyMode: StudyMode | null = mode === 'flip' ? null : mode;
   const finished = deck.pos >= deck.order.length;
-  const rounds = matchRounds(deck.order.length);
   const roundIndex = mode === 'match' && !finished ? rounds.findIndex(([start]) => start === deck.pos) : -1;
   const round = roundIndex >= 0 ? deck.order.slice(rounds[roundIndex][0], rounds[roundIndex][1]) : [];
-  const current = !finished && mode !== 'match' ? deck.order[deck.pos] : undefined;
+  const reviewing = allowBack && reviewPos !== null;
+  const modeLocked = !allowBack && deck.pos > 0;
+  const shownPos = (allowBack ? reviewPos : null) ?? deck.pos;
+  const current = !finished && mode !== 'match' ? deck.order[shownPos] : undefined;
+  const shownChecked = mode === 'type' && reviewing && current !== undefined ? answers[current] : checked;
+  const shownFlipped = reviewing ? mode === 'type' || reviewFlipped : flipped;
   const gotList = deck.landed.filter((i) => deck.pile[i] === 'got');
   const missedList = deck.landed.filter((i) => deck.pile[i] === 'missed');
 
   const { stageRef, slot, kind, card: size, slots, settled } = useDeskLayout(`${mode}|${finished}|${roundIndex}|${run}`);
 
-  // Read aloud (#77). With Auto on, each card is read as it appears, and the
+  // Read aloud (#77, one switch since #117). While it's on, each card is read as it appears, and the
   // term when it's turned over. Moving on stops what's being read.
   const speechAvailable = useCanSpeak();
   const [autoRead, setAutoRead] = useAutoRead();
   const speech = finished
     ? ''
-    : cardSpeech(interaction, current === undefined ? undefined : cards[current], round.map((i) => ({ card: cards[i] })), flipped, checked ?? undefined);
+    : cardSpeech(interaction, current === undefined ? undefined : cards[current], round.map((i) => ({ card: cards[i] })), shownFlipped, shownChecked ?? undefined);
   useEffect(() => {
     if (autoRead && speech) speak(speech);
     else stopSpeaking();
     // Only when another card or side is shown, not again after each answer.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoRead, finished, deck.pos, flipped, mode, run]);
+  }, [autoRead, finished, shownPos, shownFlipped, mode, run]);
   useEffect(() => stopSpeaking, []);
 
   // Keyboard focus follows the work: to the finish note when the deck is done,
@@ -151,8 +182,8 @@ export default function FlashcardDesk({
     if (finished) doneRef.current?.focus();
   }, [finished, run]);
   useEffect(() => {
-    if (checked) nextRef.current?.focus();
-  }, [checked]);
+    if (!reviewing && checked) nextRef.current?.focus();
+  }, [checked, reviewing]);
 
   const lift = () => {
     setLifted(true);
@@ -163,13 +194,24 @@ export default function FlashcardDesk({
     later(() => setFlying((f) => (f === i ? null : f)), 700);
   };
 
-  const report = (final: Record<number, CardAnswer>) =>
+  const reportedRef = useRef(false);
+  const report = (final: Record<number, CardAnswer>) => {
+    reportedRef.current = true;
     onComplete?.({
       ...(studyMode ? { mode: studyMode } : {}),
       answers: cards.map((c, i) => reportAnswer(interaction, c, final[i])),
       correct: cards.filter((c, i) => isCorrect(interaction, c, final[i])).length,
       total: count,
     });
+  };
+
+  useEffect(() => {
+    if (finished && !deck.practice && !reportedRef.current && count > 0 && (expected === undefined || count >= expected)) {
+      report(answers);
+    }
+    // Report once if streaming ends after the student already finished all arrived cards.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [finished, expected, count]);
 
   // Puts cards on their piles and moves on. The first time through, what was
   // done with them counts, and the last card reports the run (#57).
@@ -183,27 +225,49 @@ export default function FlashcardDesk({
     setFlipped(false);
     setBackSeen(false);
     setChecked(null);
-    if (deck.practice) return;
+    setDraft('');
     const nextAnswers = { ...answers, ...Object.fromEntries(results.map((r) => [r.index, r.answer])) };
     setAnswers(nextAnswers);
-    if (nextPos >= deck.order.length) report(nextAnswers);
+    if (!deck.practice && !reportedRef.current && nextPos >= deck.order.length && (expected === undefined || count >= expected)) {
+      report(nextAnswers);
+    }
   };
 
   const flip = () => {
     if (current === undefined || mode !== 'flip') return;
-    if (!flipped) setBackSeen(true);
-    setFlipped(!flipped);
+    if (reviewing) {
+      setReviewFlipped(!reviewFlipped);
+    } else {
+      if (!flipped) setBackSeen(true);
+      setFlipped(!flipped);
+    }
     lift();
+  };
+
+  const previous = () => {
+    if (!allowBack || current === undefined || shownPos === 0) return;
+    setReviewPos(shownPos - 1);
+    setReviewFlipped(false);
+  };
+
+  const nextReview = () => {
+    setReviewPos(shownPos + 1 < deck.pos ? shownPos + 1 : null);
+    setReviewFlipped(false);
   };
 
   // The Missed it pile, dealt again: the cards go back into the deck and the
   // Got it pile stays where it is.
   const dealMissed = () => {
     if (!finished || missedList.length === 0) return;
+    setViewingPile(null);
     setDeck({ order: missedList, pos: 0, pile: Object.fromEntries(gotList.map((i) => [i, 'got' as const])), landed: gotList, practice: true });
+    setRounds(matchRounds(missedList.length));
+    setAnswers({});
     setFlipped(false);
     setBackSeen(false);
     setChecked(null);
+    setDraft('');
+    setFocusMatch(mode === 'match');
     setRun((r) => r + 1);
   };
 
@@ -212,21 +276,23 @@ export default function FlashcardDesk({
       if (pile === 'missed') dealMissed();
       return;
     }
-    if (mode !== 'flip' || current === undefined) return;
+    if (mode !== 'flip' || current === undefined || reviewing) return;
     fly(current);
     land([{ index: current, pile, answer: { result: pile } }], deck.pos + 1);
   };
 
   // ← and → sort the card while the card or a pile has focus.
   const onDeskKey = (e: React.KeyboardEvent) => {
+    if (viewingPile !== null) return;
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+    if (reviewing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
     if (!finished && mode !== 'flip') return;
     e.preventDefault();
     sortTo(e.key === 'ArrowRight' ? 'got' : 'missed');
   };
 
   const checkTyped = (typed: string | null) => {
-    if (current === undefined || checked) return;
+    if (current === undefined || checked || reviewing) return;
     setChecked(typed === null ? { typed: null, verdict: 'wrong' } : { typed, verdict: checkTypedAnswer(typed, cards[current].answer) });
     setFlipped(true);
     setBackSeen(true);
@@ -236,7 +302,7 @@ export default function FlashcardDesk({
   // A checked card goes to the pile its verdict says (a small typo still
   // counts, as it always has).
   const nextTyped = () => {
-    if (current === undefined || !checked) return;
+    if (current === undefined || !checked || reviewing) return;
     fly(current);
     land([{ index: current, pile: checked.verdict === 'wrong' ? 'missed' : 'got', answer: checked }], deck.pos + 1);
   };
@@ -254,15 +320,23 @@ export default function FlashcardDesk({
   };
 
   const restart = () => {
+    reportedRef.current = false;
+    setViewingPile(null);
     setDeck(freshDeck(count));
+    setRounds(matchRounds(count));
     setAnswers({});
+    setReviewPos(null);
+    setReviewFlipped(false);
     setFlipped(false);
     setBackSeen(false);
     setChecked(null);
+    setDraft('');
+    setFocusMatch(false);
     setRun((r) => r + 1);
   };
 
   const changeMode = (next: FlashcardMode) => {
+    if (modeLocked) return;
     setMode(next);
     restart();
   };
@@ -270,16 +344,21 @@ export default function FlashcardDesk({
   // Where each card lies: on a pile, in the middle, out on the desk as a Match
   // slip (hidden), or in the deck.
   const placed = slots ?? {};
+  const visibleGot = gotList.filter((index) => index !== current);
+  const visibleMissed = missedList.filter((index) => index !== current);
+  const topGot = visibleGot.at(-1);
+  const topMissed = visibleMissed.at(-1);
+  const showPileAnswers = allowBack && kind === 'laptop';
   const place = (i: number): { spot: Spot | null; z: number; shown: boolean; turned: boolean } => {
+    if (i === current) return { spot: middleSpot(placed, lifted), z: 300, shown: true, turned: shownFlipped };
     const pile = deck.pile[i];
     if (pile) {
-      const list = pile === 'got' ? gotList : missedList;
+      const list = pile === 'got' ? visibleGot : visibleMissed;
       const j = list.indexOf(i);
       return { spot: pileSpot(kind, placed, size, pile, j), z: 200 + j, shown: list.length - j <= MAX_LAYERS, turned: true };
     }
-    if (i === current) return { spot: middleSpot(placed, lifted), z: 300, shown: true, turned: flipped };
     if (round.includes(i)) return { spot: deckSpot(kind, placed, size, 0), z: 150, shown: false, turned: false };
-    const top = roundIndex >= 0 ? rounds[roundIndex][1] : deck.pos + (current === undefined ? 0 : 1);
+    const top = roundIndex >= 0 ? rounds[roundIndex][1] : deck.pos + (current === undefined || reviewing ? 0 : 1);
     const depth = Math.max(0, deck.order.indexOf(i) - top);
     return { spot: deckSpot(kind, placed, size, depth), z: 100 - Math.min(depth, 90), shown: depth < MAX_LAYERS, turned: false };
   };
@@ -304,7 +383,9 @@ export default function FlashcardDesk({
         </p>
       </div>
       {full && mode === 'flip' && <p className="text-[13px] text-muted">{kind === 'phone' ? 'Tap the card to flip it' : 'Click the card to flip it'}</p>}
-      {full && mode === 'type' && <TypedForm key={`${run}-${i}`} onCheck={checkTyped} />}
+      {full && mode === 'type' && !reviewing && !checked && (
+        <TypedForm key={`${run}-${i}`} draft={draft} onDraftChange={setDraft} onCheck={checkTyped} />
+      )}
     </div>
   );
 
@@ -317,25 +398,64 @@ export default function FlashcardDesk({
         <div className="flex min-h-0 flex-1 overflow-y-auto">
           <p
             className="m-auto font-serif font-medium leading-[1.05] tracking-[-0.02em] [overflow-wrap:anywhere]"
-            style={{ fontSize: termSize(c.answer, kind, full && (!!c.source || !!checked)) }}
+            style={{ fontSize: termSize(c.answer, kind, full && (!!c.source || !!shownChecked)) }}
           >
             {c.answer}
           </p>
         </div>
-        {full && mode === 'type' && checked && (
+        {full && mode === 'type' && shownChecked && (
           <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2">
-            <TypedVerdictLine card={c} answer={checked} className="font-serif text-[17px] italic" />
-            <button ref={nextRef} type="button" onClick={nextTyped} className="btn btn-primary min-h-11 rounded-full px-5">
-              {deck.pos + 1 >= deck.order.length ? 'Finish' : 'Next card →'}
-            </button>
+            <TypedVerdictLine card={c} answer={shownChecked} className="font-serif text-[17px] italic" />
+            {!reviewing && (
+              <button ref={nextRef} type="button" onClick={nextTyped} className="btn btn-primary min-h-11 rounded-full px-5">
+                {deck.pos + 1 >= deck.order.length ? 'Finish' : 'Next card →'}
+              </button>
+            )}
           </div>
         )}
         {full && <SourceNote card={c} label={quoteLabel} className="w-full [&>p:last-child]:line-clamp-2" />}
         {full && mode === 'flip' && (
-          <p className="text-[13px] text-muted">{kind === 'phone' ? 'Did you know it? Tap a tray.' : 'Did you know it? Click a pile, or press → or ←.'}</p>
+          <p className="text-[13px] text-muted">
+            {reviewing ? `Marked ${deck.pile[i] === 'got' ? 'Got it' : 'Missed it'}` : kind === 'phone' ? 'Did you know it? Tap a tray.' : 'Did you know it? Click a pile, or press → or ←.'}
+          </p>
         )}
       </div>
     );
+  };
+
+  // Top card face rendered on the "Got it" and "Missed it" piles (#149):
+  // displays only the answer/definition text with clean typography, padding,
+  // and overflow truncation so it stays readable when scaled onto the pile.
+  const pileCardFace = (i: number, pile: Pile) => {
+    const c = cards[i];
+    return (
+      <div
+        data-testid={`pile-top-card-${pile}`}
+        data-pile-top={pile}
+        className={`flex h-full items-center justify-center overflow-hidden text-center ${pad}`}
+      >
+        <p
+          className="line-clamp-3 overflow-hidden text-ellipsis font-serif font-semibold leading-[1.15] tracking-[-0.01em] text-ink [overflow-wrap:anywhere]"
+          style={{ fontSize: termSize(c.answer, kind, false) }}
+        >
+          {c.answer}
+        </p>
+      </div>
+    );
+  };
+
+  const handleCardClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (mode !== 'flip') return;
+    const target = e.target as HTMLElement;
+    if (target.closest('a, button, input, textarea, select')) return;
+    const scrollBox = target.closest('.overflow-y-auto');
+    if (scrollBox instanceof HTMLElement && e.clientX - scrollBox.getBoundingClientRect().left > scrollBox.clientWidth) return;
+    const selection = window.getSelection?.();
+    if (selection && selection.type === 'Range' && selection.toString().length > 0) return;
+    // A mouse click shouldn't draw the keyboard focus ring. TypeScript's DOM types
+    // don't have focusVisible yet.
+    flipButtonRef.current?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+    flip();
   };
 
   // Every card, drawn where it lies. Only the card in the middle is there for
@@ -345,11 +465,15 @@ export default function FlashcardDesk({
       {cards.map((_, i) => {
         const { spot, z, shown, turned } = place(i);
         const isCurrent = i === current;
+        const isTopGot = i === topGot;
+        const isTopMissed = i === topMissed;
+        const isTopOfPile = isTopGot || isTopMissed;
         const isFlying = i === flying && !isCurrent;
         return (
           <div
             key={i}
             aria-hidden={isCurrent ? undefined : true}
+            onClick={isCurrent && mode === 'flip' ? handleCardClick : undefined}
             className={`desk-card absolute left-0 top-0 ${settled ? 'is-settled' : ''} ${isCurrent ? (lifted ? 'is-lifted' : 'is-up') : ''}`}
             style={{
               width: size.w,
@@ -357,14 +481,25 @@ export default function FlashcardDesk({
               transform: spot ? spotTransform(spot, size) : undefined,
               zIndex: z,
               opacity: spot && shown ? 1 : 0,
-              pointerEvents: isCurrent && mode === 'type' ? 'auto' : 'none',
+              pointerEvents: isCurrent && (mode === 'type' || mode === 'flip') ? 'auto' : 'none',
+              cursor: isCurrent && mode === 'flip' ? 'pointer' : undefined,
               willChange: isCurrent || isFlying ? 'transform' : undefined,
             }}
           >
             <PaperCard
               flipped={turned}
-              front={isCurrent || isFlying ? front(i, isCurrent) : null}
-              back={isCurrent ? (backSeen ? back(i, true) : null) : isFlying ? back(i, false) : null}
+              front={isCurrent ? front(i, true) : isFlying && !isTopOfPile ? front(i, false) : null}
+              back={
+                isCurrent
+                  ? reviewing || backSeen
+                    ? back(i, true)
+                    : null
+                  : isTopOfPile
+                    ? showPileAnswers ? pileCardFace(i, isTopGot ? 'got' : 'missed') : null
+                    : isFlying
+                      ? back(i, false)
+                      : null
+              }
             />
           </div>
         );
@@ -382,7 +517,7 @@ export default function FlashcardDesk({
     if (pile === 'missed' && n > 0) return `Study the ${n} missed card${n === 1 ? '' : 's'} again`;
     return `${pileWord(pile)} pile, ${n === 0 ? 'empty' : cardsWord(n)}`;
   };
-  const pileOpen = (pile: Pile) => (finished ? pile === 'missed' && missed > 0 : mode === 'flip');
+  const pileOpen = (pile: Pile) => (finished ? pile === 'missed' && missed > 0 : mode === 'flip' && !reviewing);
   const small = { w: Math.round(size.w * 0.42), h: Math.round(size.h * 0.42) };
 
   const pileButton = (pile: Pile, extra: ReactNode = null) => (
@@ -406,32 +541,81 @@ export default function FlashcardDesk({
   const piles =
     kind === 'laptop' ? (
       <div role="group" aria-label="Did you know it?" className="flex flex-col items-center gap-7 pt-2">
-        {(['got', 'missed'] as const).map((pile, k) => (
-          <div key={pile} className="flex flex-col items-start">
-            <div
-              aria-hidden="true"
-              className={`paper relative z-20 -mb-3 ml-3.5 rounded px-3.5 py-1 text-[13.5px] font-semibold text-ink shadow-[0_6px_12px_-8px_rgb(0_0_0/0.6)] ${k ? 'rotate-[1.5deg]' : '-rotate-2'}`}
-            >
-              {pileWord(pile)}
-              <span className={countClass(pile, false)}>{pile === 'got' ? got : missed}</span>
+        {(['got', 'missed'] as const).map((pile, k) => {
+          const countInPile = pile === 'got' ? got : missed;
+          return (
+            <div key={pile} className="flex flex-col items-start">
+              {allowBack ? (
+                <button
+                  ref={(el) => {
+                    viewButtonRefs.current[pile] = el;
+                  }}
+                  type="button"
+                  onClick={() => countInPile > 0 && setViewingPile(pile)}
+                  disabled={countInPile === 0}
+                  aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
+                  data-testid={`view-pile-${pile}`}
+                  className={`paper relative z-20 -mb-3 ml-3.5 inline-flex items-center gap-1 rounded px-3.5 py-1 text-[13.5px] font-semibold text-ink shadow-[0_6px_12px_-8px_rgb(0_0_0/0.6)] transition-transform ${
+                    countInPile > 0 ? 'cursor-pointer hover:-translate-y-0.5 hover:ring-2 hover:ring-brass' : 'cursor-default'
+                  } ${k ? 'rotate-[1.5deg]' : '-rotate-2'}`}
+                >
+                  <span>{pileWord(pile)}</span>
+                  <span className={countClass(pile, false)}>{countInPile}</span>
+                  {countInPile > 0 && (
+                    <span className="ml-1 text-[11px] font-normal text-brass-ink underline decoration-brass/60 underline-offset-2">
+                      View
+                    </span>
+                  )}
+                </button>
+              ) : (
+                <div
+                  aria-hidden="true"
+                  className={`paper relative z-20 -mb-3 ml-3.5 rounded px-3.5 py-1 text-[13.5px] font-semibold text-ink shadow-[0_6px_12px_-8px_rgb(0_0_0/0.6)] ${
+                    k ? 'rotate-[1.5deg]' : '-rotate-2'
+                  }`}
+                >
+                  {pileWord(pile)}
+                  <span className={countClass(pile, false)}>{countInPile}</span>
+                </div>
+              )}
+              {pileButton(pile)}
             </div>
-            {pileButton(pile)}
-          </div>
-        ))}
+          );
+        })}
       </div>
     ) : (
       <div role="group" aria-label="Did you know it?" className="mt-4 grid w-full grid-cols-2 gap-2">
-        {(['missed', 'got'] as const).map((pile) => (
-          <div key={pile}>
-            {pileButton(
-              pile,
-              <span aria-hidden="true" className="text-[13px] font-semibold text-on-desk">
-                {pileWord(pile)}
-                <span className={countClass(pile, true)}>{pile === 'got' ? got : missed}</span>
-              </span>
-            )}
-          </div>
-        ))}
+        {(['missed', 'got'] as const).map((pile) => {
+          const countInPile = pile === 'got' ? got : missed;
+          return (
+            <div key={pile}>
+              {pileButton(
+                pile,
+                <span aria-hidden="true" className="text-[13px] font-semibold text-on-desk">
+                  {pileWord(pile)}
+                  <span className={countClass(pile, true)}>{countInPile}</span>
+                </span>
+              )}
+              {allowBack && (
+                <button
+                  ref={(el) => {
+                    viewButtonRefs.current[pile] = el;
+                  }}
+                  type="button"
+                  onClick={() => countInPile > 0 && setViewingPile(pile)}
+                  disabled={countInPile === 0}
+                  aria-label={`View ${pileWord(pile)} pile (${cardsWord(countInPile)})`}
+                  data-testid={`view-pile-${pile}`}
+                  className={`paper relative z-20 ml-2.5 mt-1 inline-flex min-h-6 items-center rounded px-2 text-xs font-semibold text-ink shadow-sm ${
+                    countInPile > 0 ? 'cursor-pointer hover:ring-1 hover:ring-brass' : 'invisible'
+                  }`}
+                >
+                  View cards
+                </button>
+              )}
+            </div>
+          );
+        })}
       </div>
     );
 
@@ -442,7 +626,7 @@ export default function FlashcardDesk({
       <h2 id={doneId} className="mt-2 text-4xl tabular-nums">
         {got} / {count}
       </h2>
-      <p className="mt-1 text-muted">{deck.practice || mode === 'flip' ? 'in Got it' : `${Math.round((got / count) * 100)}% correct`}</p>
+      <p className="mt-1 text-muted">{deck.practice || mode === 'flip' ? 'in Got it' : `${count > 0 ? Math.round((got / count) * 100) : 0}% correct`}</p>
       {!deck.practice && typos > 0 && <p className="text-sm text-muted">{typos} with a small typo</p>}
       <p className="mt-3 text-[15px] text-ink/80">
         {missed > 0
@@ -476,14 +660,18 @@ export default function FlashcardDesk({
       onDone={finishRound}
       kind={kind}
       quoteLabel={quoteLabel}
+      autoFocus={focusMatch}
     />
   ) : mode === 'flip' ? (
     <button
-      ref={slot('card')}
+      ref={(el) => {
+        flipButtonRef.current = el;
+        slot('card')(el);
+      }}
       type="button"
       onClick={flip}
       onKeyDown={onDeskKey}
-      aria-label={flipped ? 'Flip back' : 'Flip the card'}
+      aria-label={shownFlipped ? 'Flip back' : 'Flip the card'}
       className="block shrink-0 rounded-[10px]"
       style={{ width: size.w, height: size.h }}
     />
@@ -491,12 +679,23 @@ export default function FlashcardDesk({
     <div ref={slot('card')} className="shrink-0" style={{ width: size.w, height: size.h }} />
   );
 
+  const navigation = !allowBack || current === undefined ? null : (
+    <div role="group" aria-label="Card navigation" className="mt-4 flex items-center justify-center gap-2.5">
+      <PreviousCardButton disabled={shownPos === 0} onClick={previous} />
+      {reviewing && (
+        <button type="button" onClick={nextReview} className="btn btn-primary min-h-11 rounded-full">
+          {shownPos + 1 === deck.pos ? 'Resume studying →' : 'Next card →'}
+        </button>
+      )}
+    </div>
+  );
+
   const progress = finished
     ? 'All done'
     : roundIndex >= 0
       ? `Round ${roundIndex + 1} of ${rounds.length}`
-      : `Card ${deck.pos + 1} of ${Math.max(deck.order.length, expected ?? 0)}`;
-  const header = <DeskHeader onExit={onExit} progress={progress} tally={`. Got it ${got}, Missed it ${missed}.`} />;
+      : `${reviewing ? 'Reviewing card' : 'Card'} ${shownPos + 1} of ${Math.max(deck.order.length, expected ?? 0)}`;
+  const header = <DeskHeader onExit={onExit} progress={progress} tally={`. Got it ${got}, Missed it ${missed}.`} forwardOnly={!allowBack} />;
 
   const toGo = deck.order.length - deck.pos;
   const label = (
@@ -508,8 +707,21 @@ export default function FlashcardDesk({
   const notes = saveSlot ? <div className="paper paper-shadow rounded px-4 py-3 text-sm text-ink">{saveSlot}</div> : null;
   const pencil = onEdit ? <Pencil onClick={onEdit} /> : null;
   const tools = finished ? null : (
-    <StudyTools mode={mode} onMode={changeMode} speechAvailable={speechAvailable} onSpeak={() => speak(speech)} autoRead={autoRead} onAutoRead={setAutoRead} />
+    <StudyTools mode={mode} onMode={changeMode} modeLocked={modeLocked} speechAvailable={speechAvailable} readAloud={autoRead} onReadAloud={setAutoRead} />
   );
+  const closePileModal = (pile: Pile) => {
+    setViewingPile(null);
+    viewButtonRefs.current[pile]?.focus();
+  };
+  const pileModal =
+    allowBack && viewingPile !== null ? (
+      <PileModal
+        pile={viewingPile}
+        entries={(viewingPile === 'got' ? gotList : missedList).map((index) => ({ index, card: cards[index] }))}
+        totalCount={count}
+        onClose={() => closePileModal(viewingPile)}
+      />
+    ) : null;
 
   if (kind === 'phone') {
     return (
@@ -522,6 +734,7 @@ export default function FlashcardDesk({
             {current !== undefined && <div aria-hidden="true" className="h-9" />}
             {cardLayer}
             {center}
+            {navigation}
             {piles}
             {tools && <div className="mt-5">{tools}</div>}
             {(notes || pencil) && (
@@ -532,6 +745,7 @@ export default function FlashcardDesk({
             )}
           </div>
         </div>
+        {pileModal}
       </main>
     );
   }
@@ -552,11 +766,13 @@ export default function FlashcardDesk({
           <div className="flex flex-col items-center">
             {cardLayer}
             {center}
+            {navigation}
           </div>
           {piles}
           {tools && <div className="col-start-2">{tools}</div>}
         </div>
       </div>
+      {pileModal}
     </main>
   );
 }

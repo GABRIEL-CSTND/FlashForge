@@ -3,6 +3,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import NotFound from '@/app/not-found';
 import ErrorPage from '@/app/error';
+import { reportBrowserError } from '@/lib/report-browser-error';
+
+vi.mock('@/lib/report-browser-error', () => ({ reportBrowserError: vi.fn() }));
 
 describe('error and not-found pages (#91)', () => {
   it('renders a friendly not-found page with links back to the desk and library', () => {
@@ -30,6 +33,13 @@ describe('error and not-found pages (#91)', () => {
     expect(screen.getByRole('heading', { name: 'Something went wrong', level: 1 })).toBeTruthy();
     expect(screen.getByText(/An unexpected error occurred while loading this page/)).toBeTruthy();
     expect(errorLog).toHaveBeenCalledWith('[FlashForge error]', error);
+    expect(reportBrowserError).toHaveBeenCalledWith('browser-render', error);
+
+    vi.mocked(reportBrowserError).mockClear();
+    const forwardedError = Object.assign(new Error('Server rendering failed'), { digest: '123' });
+    cleanup();
+    render(<ErrorPage error={forwardedError} retry={retry} />);
+    expect(reportBrowserError).not.toHaveBeenCalled();
 
     const deskLink = screen.getByRole('link', { name: 'Back to desk' });
     expect(deskLink.getAttribute('href')).toBe('/');

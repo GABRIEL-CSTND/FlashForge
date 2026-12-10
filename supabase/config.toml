@@ -1,0 +1,4 @@
+project_id = "flashforge"
+
+[auth.email]
+enabled = false

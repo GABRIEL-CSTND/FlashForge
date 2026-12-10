@@ -65,6 +65,8 @@ describe('Privacy page (#88)', () => {
     expect(screen.getByRole('heading', { name: '1. What We Store' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '2. Who Can See Your Data' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: '3. Retention & Deletion Policy' })).toBeTruthy();
+    expect(screen.getByText(/FlashForge sends Sentry the type of error/)).toBeTruthy();
+    expect(screen.getByText(/Reports exclude account details/)).toBeTruthy();
   });
 
   // Facts an earlier draft got wrong. Check them against the code (RLS policies,
@@ -78,10 +80,23 @@ describe('Privacy page (#88)', () => {
     expect(text).toMatch(/free tier/);
     expect(text).toMatch(/Google may use what's sent, and the cards it writes, to improve its products/);
     expect(text).not.toMatch(/solely/);
+    // A guide's file is kept once, up to 25 MB a user (#111, guide_source_files).
+    expect(text).toMatch(/the deck you save from it uses the same copy/);
+    expect(text).toMatch(/We keep up to 25 MB of your files/);
+    // A teacher can share a set's file and quotes with a class (#116).
+    expect(text).toMatch(/A teacher can share a saved set.s source material with students in that class/);
     // A teacher's sets take every student's attempts on them along (attempts.set_id cascades).
     expect(text).toMatch(/their students' scores on those decks are deleted/);
     // Guests' generations are logged with a hashed address for the daily limit.
     expect(text).toMatch(/scrambled \(hashed\) form of your internet address/);
+    // Live games (#26) show nicknames and points to the room and save nothing.
+    expect(text).toMatch(/everyone in the room sees your nickname and your points/);
+    expect(text).toMatch(/isn't saved: no scores, no nicknames/);
+    // Class files (#112): the class's students download them; they go with the class.
+    expect(text).toMatch(/its students can download them, and they.re deleted with the class/);
+    // Admin activity notifications (#182): in-app alerts include every sign-in; emails are only for new registrations.
+    expect(text).toMatch(/notifies administrators in the app about new registrations, every sign-in, and recorded account, study, and class activity/);
+    expect(text).toMatch(/uses Resend to email verified administrators when a new user registers/);
   });
 
   it('shows sign-in prompt in the deletion section when signed out', () => {

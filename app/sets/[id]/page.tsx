@@ -1,19 +1,22 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { useParams, useRouter } from 'next/navigation';
+import { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
 import { useUser } from '@/lib/auth';
 import StudyViewer, { type StudyResult } from '@/components/StudyViewer';
 import OpeningDeck from '@/components/desk/OpeningDeck';
-import { newId } from '@/lib/ids';
-import CardEditor, { type CardPayload, type SaveResult } from '@/components/CardEditor';
+import { isUuid, newId } from '@/lib/ids';
+import CardEditor, { type CardPayload, type SaveOptions, type SaveResult } from '@/components/CardEditor';
 import { apiFetch, errorMessage } from '@/lib/api-client';
 import AssignPanel from '@/components/AssignPanel';
 import { useProfile } from '@/components/ProfileProvider';
 import { canUseTeacherTools } from '@/lib/role-types';
 import type { FlashcardMode, StudyMode, StudyType } from '@/lib/study-types';
 import { quoteSourceLabel } from '@/lib/sources';
+import { validateSetTitle } from '@/lib/set-title';
+import SourceFileViewer from '@/components/SourceFileViewer';
 
 interface FlashcardSet {
   id: string;
@@ -59,24 +62,50 @@ interface Flashcard {
   position: number;
 }
 
-// A row of the flashcards table. The quote is stored as source_excerpt and
-// source_location, and the study screen reads it as source and sourceLocation.
-type FlashcardRow = Flashcard & { source_excerpt?: string | null; source_location?: string | null };
-const fromRow = (row: FlashcardRow): Flashcard => ({
-  ...row,
-  source: row.source_excerpt ?? null,
-  sourceLocation: row.source_location ?? null,
-});
+interface SetSource {
+  name: string | null;
+  quotes: { id: string; excerpt: string | null; location: string | null }[];
+}
 
 export default function SetPage() {
-  const params = useParams<{ id: string }>();
+  const { id } = useParams<{ id: string }>();
+  return (
+    <Suspense fallback={<OpeningDeck morph={`deck-${id}`} />}>
+      <SetLocation id={id} />
+    </Suspense>
+  );
+}
+
+function SetLocation({ id }: { id: string }) {
+  const search = useSearchParams();
+  const assignment = search.get('assignment');
+  const shared = assignment ?? search.get('material');
+  const classItemId = isUuid(shared) ? shared : null;
+  const { user, loading } = useUser();
+  if (loading) return <OpeningDeck morph={`deck-${id}`} />;
+  if (shared !== null && !classItemId) {
+    return <main className="min-h-screen flex items-center justify-center" role="alert">Open this class item from My Classes.</main>;
+  }
+  if (classItemId && !user) {
+    return <main className="min-h-screen flex items-center justify-center" role="alert">Sign in to open this class item.</main>;
+  }
+  return (
+    <StudySet key={`${id}/${user?.id ?? ''}/${assignment ? 'assessment' : 'practice'}/${classItemId ?? ''}`}
+      id={id} userId={user?.id} assignmentId={isUuid(assignment) ? assignment : null} classItemId={classItemId} />
+  );
+}
+
+function StudySet({ id, userId, assignmentId, classItemId }: {
+  id: string; userId?: string; assignmentId: string | null; classItemId: string | null;
+}) {
   const router = useRouter();
-  const { user } = useUser();
   const { profile } = useProfile();
   const [set, setSet] = useState<FlashcardSet | null>(null);
   const [cards, setCards] = useState<Flashcard[]>([]);
+  const [sourceName, setSourceName] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [allowBack, setAllowBack] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState('');
@@ -90,31 +119,56 @@ export default function SetPage() {
   const [history, setHistory] = useState<AttemptSummary[]>([]);
 
   useEffect(() => {
+    let cancelled = false;
     const load = async () => {
-      const { data: setData, error: setError } = await supabase
-        .from('flashcard_sets')
-        .select('*')
-        .eq('id', params.id)
-        .single();
+      const [{ data: setData, error: setError }, classItem] = await Promise.all([
+        supabase.from('flashcard_sets').select('id, title, source_filename, study_type, user_id').eq('id', id).single(),
+        // RLS limits reads to the class teacher and its members. Match the set and
+        // category too, so an unrelated link cannot supply a different setting.
+        classItemId ? supabase.from('assignments').select('category, allow_back')
+          .eq('id', classItemId).eq('set_id', id).maybeSingle() : null,
+      ]);
 
+      if (cancelled) return;
       if (setError || !setData) {
-        setNotFound(true);
+        setLoadError('Set not found.');
         setLoading(false);
         return;
       }
+      if (classItem) {
+        const item = classItem.data;
+        if (classItem.error || (assignmentId && item && typeof item.allow_back !== 'boolean')) {
+          setLoadError('Could not load the class item settings. Refresh to try again.');
+          setLoading(false);
+          return;
+        }
+        const matchesLink = item && (assignmentId ? item.category !== 'material' : item.category === 'material');
+        if (!matchesLink) {
+          setLoadError('Class item not found. Open it from My Classes.');
+          setLoading(false);
+          return;
+        }
+      }
+      const [{ data: cardData }, { data: sourceData }] = await Promise.all([
+        supabase.from('flashcards').select('id, question, answer, options, explanation, position')
+          .eq('set_id', id).order('position', { ascending: true }),
+        supabase.rpc('study_set_source', { p_set_id: id, p_class_item_id: classItemId }),
+      ]);
+      if (cancelled) return;
+      const source = sourceData as SetSource | null;
+      const quotes = new Map((source?.quotes ?? []).map((quote) => [quote.id, quote]));
       setSet(setData);
-
-      const { data: cardData } = await supabase
-        .from('flashcards')
-        .select('*')
-        .eq('set_id', params.id)
-        .order('position', { ascending: true });
-
-      setCards((cardData || []).map(fromRow));
+      setAllowBack(!assignmentId || classItem?.data?.allow_back === true);
+      setSourceName(source?.name ?? null);
+      setCards((cardData ?? []).map((card) => {
+        const quote = quotes.get(card.id);
+        return { ...card, source: quote?.excerpt ?? null, sourceLocation: quote?.location ?? null };
+      }));
       setLoading(false);
     };
     load();
-  }, [params.id]);
+    return () => { cancelled = true; };
+  }, [id, assignmentId, classItemId]);
 
   const handleDelete = async () => {
     if (!set) return;
@@ -150,12 +204,12 @@ export default function SetPage() {
   const saveTitle = async () => {
     if (!set) return;
 
-    const trimmed = titleDraft.trim();
-    if (!trimmed) {
-      setTitleError('Name cannot be empty.');
+    const checked = validateSetTitle(titleDraft);
+    if ('error' in checked) {
+      setTitleError(checked.error);
       return;
     }
-    if (trimmed === set.title) {
+    if (checked.title === set.title) {
       setIsEditingTitle(false);
       return;
     }
@@ -165,21 +219,21 @@ export default function SetPage() {
 
     const { error } = await supabase
       .from('flashcard_sets')
-      .update({ title: trimmed })
+      .update({ title: checked.title })
       .eq('id', set.id);
 
     setSavingTitle(false);
 
     if (error) {
-      setTitleError(error.message);
+      setTitleError('Could not rename the study guide. Please try again.');
       return;
     }
 
-    setSet({ ...set, title: trimmed });
+    setSet({ ...set, title: checked.title });
     setIsEditingTitle(false);
   };
 
-  const saveCards = async (payload: CardPayload[]): Promise<SaveResult> => {
+  const saveCards = async (payload: CardPayload[], options?: SaveOptions): Promise<SaveResult> => {
     if (!set) return { ok: false, error: 'Set not found.', cardIndex: null };
     try {
       const res = await apiFetch(`/api/sets/${set.id}/cards`, { method: 'PUT', body: { cards: payload } });
@@ -199,9 +253,11 @@ export default function SetPage() {
           return { ...c, source: same ? was.source ?? null : null, sourceLocation: same ? was.sourceLocation ?? null : null };
         });
       });
-      setEditingCards(false);
+      if (!options?.keepOpen) {
+        setEditingCards(false);
+      }
       setViewerVersion((v) => v + 1);
-      return { ok: true };
+      return { ok: true, cards: saved };
     } catch {
       return { ok: false, error: 'Could not reach the server. Check your connection and try again.', cardIndex: null };
     }
@@ -211,13 +267,11 @@ export default function SetPage() {
   // finish, so a retried request can't create a second attempt.
   const recordAttempt = async (result: StudyResult) => {
     if (!set) return;
-    if (!user) {
+    if (!userId) {
       setSaveState({ status: 'signed-out' });
       return;
     }
     setSaveState({ status: 'saving' });
-    // Opened from My classes: /sets/[id]?assignment=<id>
-    const assignmentId = new URLSearchParams(window.location.search).get('assignment');
     try {
       const res = await apiFetch('/api/attempts', {
         method: 'POST',
@@ -237,13 +291,13 @@ export default function SetPage() {
   };
 
   // A deck picked up in My Sets or My Classes morphs into this while it loads.
-  if (loading) return <OpeningDeck morph={`deck-${params.id}`} />;
+  if (loading) return <OpeningDeck morph={`deck-${id}`} />;
 
-  if (notFound || !set) {
-    return <main className="min-h-screen flex items-center justify-center">Set not found.</main>;
+  if (loadError || !set) {
+    return <main className="min-h-screen flex items-center justify-center" role="alert">{loadError || 'Set not found.'}</main>;
   }
 
-  const isOwner = user && set.user_id === user.id;
+  const isOwner = !!userId && set.user_id === userId;
 
   if (isOwner && editingCards) {
     return (
@@ -262,6 +316,9 @@ export default function SetPage() {
         <div className="flex flex-col items-center gap-2">
           <input
             autoFocus
+            aria-label="Study guide name"
+            aria-invalid={titleError ? true : undefined}
+            aria-describedby={titleError ? 'title-rename-error' : undefined}
             value={titleDraft}
             onChange={(e) => setTitleDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -272,7 +329,7 @@ export default function SetPage() {
             className="w-full max-w-xs text-center px-3 py-1.5 rounded-lg border text-sm"
             placeholder="Study guide name"
           />
-          {titleError && <p className="text-xs text-pencil">{titleError}</p>}
+          {titleError && <p id="title-rename-error" role="alert" className="text-xs text-pencil">{titleError}</p>}
           <div className="flex gap-3 text-sm">
             <button
               onClick={saveTitle}
@@ -359,6 +416,13 @@ export default function SetPage() {
       </div>
     );
 
+  // Anyone who can open the set can host a live game with it (#26).
+  const playLive = (
+    <Link href={`/play?set=${set.id}`} className="text-sm font-semibold text-brass-ink hover:underline">
+      Play live with friends
+    </Link>
+  );
+
   return (
     <>
     <StudyViewer
@@ -366,9 +430,16 @@ export default function SetPage() {
       title={set.title}
       studyType={set.study_type}
       cards={cards}
+      allowBack={allowBack}
       onFinish={() => router.push('/')}
       onEdit={isOwner ? () => setEditingCards(true) : undefined}
-      saveSlot={deleteSlot}
+      saveSlot={
+        <div className="space-y-2 text-center">
+          {sourceName && <SourceFileViewer source={{ name: sourceName, setId: set.id, classItemId }} />}
+          <div>{playLive}</div>
+          {deleteSlot}
+        </div>
+      }
       onComplete={recordAttempt}
       completionSlot={completionSlot}
       quoteLabel={quoteSourceLabel(set.source_filename)}

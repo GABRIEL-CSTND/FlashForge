@@ -12,9 +12,22 @@ vi.mock('@/lib/gemini', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/gemini')>();
   return {
     ...actual,
-    generateStudyItems: vi.fn((_text: string, _type: string, opts: { onRequest: (m: string) => void }) =>
-      gemini.run!(opts.onRequest)
-    ),
+    generateStudyItems: vi.fn(async (_text: string, _type: string, opts: {
+      beforeRequest: (model: string) => Promise<void>;
+      onRequest: (model: string) => void;
+    }) => {
+      let dispatched = Promise.resolve();
+      try {
+        return await gemini.run!(model => {
+          dispatched = dispatched.then(async () => {
+            await opts.beforeRequest(model);
+            opts.onRequest(model);
+          });
+        });
+      } finally {
+        await dispatched;
+      }
+    }),
   };
 });
 const pdf = vi.hoisted(() => ({ text: '' }));
@@ -31,7 +44,7 @@ vi.mock('@/lib/web-page', async (importOriginal) => {
   return { ...actual, fetchWebPage: vi.fn((url: string) => web.fetch!(url)) };
 });
 vi.mock('unpdf', () => ({
-  getDocumentProxy: async () => ({}),
+  getDocumentProxy: async () => ({ loadingTask: { destroy: async () => {} } }),
   // Like the real one: a list of pages when pages are kept apart, one string when merged.
   extractText: async (_pdf: unknown, options?: { mergePages?: boolean }) => ({
     text: options?.mergePages === false ? [pdf.text] : pdf.text,
@@ -68,9 +81,17 @@ beforeEach(() => {
       profiles: { unique: [['id']] },
       generation_logs: { unique: [['id']] },
       guide_history: { unique: [['id']], defaults: { id: () => fakeUuid() } },
+      guide_source_files: { unique: [['history_id']] },
     },
     users: { sam: STUDENT },
     rpc: {
+      reserve_legacy_provider_attempt: (args, db) => {
+        const log = db.rows.generation_logs.find(row => row.id === args.p_log_id)!;
+        const requests = log.requests as Record<string, number>;
+        const model = String(args.p_model);
+        requests[model] = (requests[model] ?? 0) + 1;
+        return { status: 'claimed', resets_at: new Date(Date.now() + 86_400_000).toISOString() };
+      },
       start_generation: (args, db) => {
         limit.calls.push(args);
         if (limit.fail) throw { code: 'XX000', message: 'database down' };
@@ -94,11 +115,14 @@ beforeEach(() => {
   vi.mocked(generateStudyItems).mockClear();
 });
 
-function generate(text: string | null, headers: Record<string, string> = {}, fields: Record<string, string> = {}) {
+function generate(text: string | null, headers: Record<string, string> = {}, fields: Record<string, string | File> = {}) {
   const form = new FormData();
   if (text !== null) form.append('file', new File([text], 'notes.txt', { type: 'text/plain' }));
   form.append('studyType', 'multiple_choice');
-  for (const [k, v] of Object.entries(fields)) form.set(k, v);
+  for (const [k, v] of Object.entries(fields)) {
+    if (typeof v === 'string') form.set(k, v);
+    else form.set(k, v);
+  }
   return POST(new NextRequest('http://localhost/api/generate', { method: 'POST', body: form, headers }));
 }
 const asSam = { authorization: 'Bearer sam' };
@@ -193,14 +217,19 @@ describe('/api/generate usage log (#62) and daily limits (#63)', () => {
     ]);
   });
 
-  it('generates anyway if the limit check itself fails, and still logs it', async () => {
+  it('pauses generation when a slot cannot be reserved, and still logs it', async () => {
     limit.fail = true;
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect((await generate(LONG_TEXT, asSam)).status).toBe(200);
+    const res = await generate(LONG_TEXT, asSam);
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: "We couldn't check today's generation limit. Please try again in a moment." });
+    expect(generateStudyItems).not.toHaveBeenCalled();
     await runAfter();
     expect(errorLog).toHaveBeenCalledWith('[generate] daily limit check failed:', expect.anything());
     errorLog.mockRestore();
-    expect(logged()).toEqual([expect.objectContaining({ user_id: STUDENT.id, role: 'student', success: true, ip_hash: null })]);
+    expect(logged()).toEqual([
+      expect.objectContaining({ user_id: STUDENT.id, role: 'student', success: false, error_kind: 'server_error', requests: {}, ip_hash: null }),
+    ]);
   });
 
   it('never lets a logging failure affect anything', async () => {
@@ -215,6 +244,57 @@ describe('/api/generate usage log (#62) and daily limits (#63)', () => {
 
 describe('/api/generate History', () => {
   const history = () => fake.current!.db.rows.guide_history;
+  const files = () => fake.current!.db.rows.guide_source_files;
+
+  it('keeps the uploaded file with its History entry', async () => {
+    const res = await generate(LONG_TEXT, asSam);
+    const { historyId } = await res.json();
+    expect(res.status).toBe(200);
+    expect(files()).toEqual([
+      expect.objectContaining({
+        history_id: historyId,
+        user_id: STUDENT.id,
+        name: 'notes.txt',
+        kind: 'txt',
+        content_base64: Buffer.from(LONG_TEXT).toString('base64'),
+      }),
+    ]);
+  });
+
+  it('keeps labeled extracted text when the browser sends PDF pages', async () => {
+    const res = await generate(null, asSam, { pages: JSON.stringify([LONG_TEXT]), fileName: 'lecture.pdf' });
+    const { historyId } = await res.json();
+    expect(res.status).toBe(200);
+    expect(files()).toEqual([
+      expect.objectContaining({
+        history_id: historyId,
+        name: 'lecture.pdf',
+        kind: 'pdf-text',
+        content_base64: Buffer.from(`Page 1\n\n${LONG_TEXT}`).toString('base64'),
+      }),
+    ]);
+  });
+
+  it('keeps the original PDF when the browser sends it with the pages, and the AI reads the pages', async () => {
+    const original = new File(['%PDF-1.7 the original'], 'lecture.pdf', { type: 'application/pdf' });
+    const res = await generate(null, asSam, { pages: JSON.stringify([LONG_TEXT]), fileName: 'lecture.pdf', file: original });
+    const { historyId } = await res.json();
+    expect(res.status).toBe(200);
+    expect(files()).toEqual([
+      expect.objectContaining({
+        history_id: historyId,
+        name: 'lecture.pdf',
+        kind: 'pdf',
+        content_base64: Buffer.from('%PDF-1.7 the original').toString('base64'),
+      }),
+    ]);
+  });
+
+  it('keeps only the pages when what came with them is not a PDF', async () => {
+    const other = new File(['not the lecture'], 'notes.txt', { type: 'text/plain' });
+    await generate(null, asSam, { pages: JSON.stringify([LONG_TEXT]), fileName: 'lecture.pdf', file: other });
+    expect(files()).toEqual([expect.objectContaining({ name: 'lecture.pdf', kind: 'pdf-text' })]);
+  });
 
   it("keeps a signed-in user's guide in their History, and says which entry it is", async () => {
     const res = await generate(LONG_TEXT, asSam);
@@ -255,6 +335,7 @@ describe('/api/generate History', () => {
     const res = await generate(LONG_TEXT);
     expect((await res.json()).historyId).toBeNull();
     expect(history()).toEqual([]);
+    expect(files()).toEqual([]);
   });
 
   it('keeps nothing when the guide fails', async () => {
@@ -288,7 +369,12 @@ describe('/api/generate options', () => {
     expect(sentOptions()).toEqual([['multiple_choice', 20]]);
   });
 
-  it.each(['', '3', '31', 'lots'])('uses 10 questions when the count is %j', async (count) => {
+  it.each(['31', '50'])('passes a count of %s to the AI, up to 50 (#104)', async (count) => {
+    expect((await generate(LONG_TEXT, asSam, { count })).status).toBe(200);
+    expect(sentOptions()).toEqual([['multiple_choice', Number(count)]]);
+  });
+
+  it.each(['', '3', '51', 'lots'])('uses 10 questions when the count is %j', async (count) => {
     expect((await generate(LONG_TEXT, asSam, { count })).status).toBe(200);
     expect(sentOptions()).toEqual([['multiple_choice', 10]]);
   });

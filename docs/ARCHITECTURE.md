@@ -15,6 +15,7 @@ flowchart LR
     AP["Admin pages<br/>/admin, /admin/users,<br/>/admin/sets, /admin/usage"]
     T["Teacher pages<br/>/teacher, /teacher/classes/[id],<br/>/teacher/classes/[id]/results"]
     MC["My classes<br/>/classes"]
+    PL["Play live<br/>/play, /play/[code]"]
   end
   subgraph "Next.js server (Vercel)"
     G["/api/generate"] --> AI[lib/gemini.ts]
@@ -36,6 +37,7 @@ flowchart LR
   subgraph Supabase
     DB[(Postgres + RLS)]
     AUTH[Google sign-in]
+    RT[Realtime broadcast]
   end
   U -->|PDF/TXT| G
   G -.->|"usage log, after the response"| DB
@@ -59,6 +61,9 @@ flowchart LR
   CR -->|service-role key, own class and current students| DB
   MC --> SC
   SCL -->|service-role key, scoped to the student| DB
+  PL <-->|"live games: the room, the host's inbox"| RT
+  PL -->|"a new deck"| G
+  PL -->|"My Sets, History: anon key + user session"| DB
 ```
 
 Every server route that changes data checks the caller first (`lib/roles.ts`) and then
@@ -69,6 +74,7 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | Method and path | Who | What it does |
 |---|---|---|
 | `POST /api/generate` | Anyone | Extract text from a PDF/TXT and generate 10 study items (section 1); a signed-in user's guide is also kept in History |
+| `POST /api/generate/run` | Anyone (bound to owner or IP hash) | Register or explicitly cancel an owned generation run (#188) |
 | `POST /api/save-set` | Signed in | Save a generated study guide, or one from History, to the user's account; with `historyId`, that History entry is marked saved |
 | `PUT /api/sets/[id]/cards` | The set's owner | Save edited cards: `{ cards: [{ id?, question, answer, options? }] }` in display order (#55) |
 | `POST /api/profile/role` | Signed in, not chosen yet | One-time choice: `{ role: 'student' \| 'teacher' }` (#52) |
@@ -90,14 +96,19 @@ writes with the service-role key. Browsers read only what RLS allows (section 4)
 | `GET /api/teacher/classes/[id]/assignments/[assignmentId]` | The class's teacher | The assignment's questions, hardest first: % of current students who got each wrong (latest attempt each) and the most-picked wrong choice (#59) |
 | `PATCH /api/teacher/classes/[id]/assignments/[assignmentId]` | The class's teacher | Change the due date: `{ dueAt \| null }` |
 | `DELETE /api/teacher/classes/[id]/assignments/[assignmentId]` | The class's teacher | Unassign; students lose access right away |
+| `GET /api/teacher/notifications` | Teacher | The caller's 100 most recent class activity alerts (student joins and completed class assignments/quizzes), with read timestamps (#183) |
+| `POST /api/teacher/notifications` | Teacher | Mark up to 100 of the caller's teacher alerts as read: `{ ids }` (#183) |
 | `POST /api/attempts` | Signed in, can open the set | Save a finished study session: `{ id, setId, assignmentId?, answers }` → 201 with the scored attempt, or 200 if that `id` was already saved (#57) |
 | `GET /api/attempts?setId=…` | Signed in | The caller's own 10 most recent attempts on that set, newest first |
-| `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches part of an email or name (#60) |
+| `GET /api/admin/users?q=…` | Admin | Users with role, sign-up date and number of sets, newest first; `q` matches an exact user UUID or part of an email or name (#60, #182) |
 | `PATCH /api/admin/users/[id]` | Admin | Change a role: `{ role }` → `{ from, role }`; 409 if it would remove the last admin (#60) |
 | `GET /api/admin/usage` | Admin | Generations for the last 14 quota days (per day and model), top users, the models in fallback order and the main model's daily quota (#62), and the daily limits (#63) |
-| `PUT /api/admin/limits` | Admin | Replace the daily limits: `{ limits: { anonymous, student, teacher, admin } }`, each a whole number 0–1000 or `null` for none (#63) |
+| `PUT /api/admin/limits` | Admin | Replace the daily limits `{ limits: { overall, anonymous, student, teacher, admin } }`. Each is a whole number 0–1000 or `null` for no limit. Older clients may omit `overall` to keep its current value (#63, #133). |
 | `GET /api/admin/sets?q=…` | Admin | Every set with owner, cards and number of classes it's assigned to, newest first; `q` matches a title or owner (#61) |
 | `DELETE /api/admin/sets/[id]` | Admin | Delete any set with its cards, assignments and saved results; logged → `{ deleted, assignments }` (#61) |
+| `GET /api/admin/notifications` | Admin | The caller's 100 most recent admin activity alerts, with read timestamps (#182) |
+| `POST /api/admin/notifications` | Admin | Mark up to 100 of the caller's admin alerts as read: `{ ids }` (#182) |
+| `POST /api/internal/admin-activity-email` | Supabase `pg_cron` (HMAC-signed) | Claim up to 20 pending admin registration and teacher class-activity emails and send them via Resend (#182, #183) |
 
 Errors are JSON `{ error }` with 400 (bad input), 401 (not signed in), 403 (wrong role),
 404 (not found, *or* someone else's class), 409 (conflict, e.g. a role already chosen or
@@ -112,7 +123,13 @@ Every page sits on **the desk** (desk redesign, phase 1, on `UI_changes`). The r
 
 - **Card box** (`components/desk/CardBox.tsx`), at the top left, holds the navigation that
   used to be the upload page's header links. Its front is the brass **FlashForge** button
-  (to `/`, a new study guide), and a paper divider tab sticks up for each section the user
+  (to `/`, a new study guide), the role's notification **bell** (`NotificationBell.tsx` for
+  students, #110; `ActivityNotificationBell.tsx` for teachers, #183, and admins, #182), **Play live** (`/play`, #26, for everyone; on the front
+  because a sixth tab wouldn't fit a phone) and a **full-screen** button
+  (`components/desk/FullscreenToggle.tsx`, #126), which puts the whole page in full screen
+  and back with the browser's Fullscreen API. Browsers without it (Safari on iPhone, for
+  one) don't show the button, and a refused request shows a note for 4 seconds. A paper
+  divider tab sticks up for each section the user
   can open (`cardBoxTabs()`): *My Sets* and *History* when signed in, then *My Classes*
   (`/classes`) for students, *Classes* (`/teacher`) for teachers and admins, and *Admin*
   for admins, then *Guide* (`/guide`, #25) for everyone. The role's tabs appear once the
@@ -199,13 +216,17 @@ score and report the same way (`components/study/logic.ts`, moved out of
 - **The layout.** On a laptop (a desk at least 960 px wide): the deck on the left with
   the set's name on a paper label (the page's `h1`), the save or rename controls and the
   pencil; the card in the middle; the Got it and Missed it piles on the right; the brass
-  tools (Flip, Type, Match, Read aloud, Auto) under the card. On a phone: the deck peeks
+  tools (Flip, Type, Match, Read aloud) under the card. On a phone: the deck peeks
   out above the card, the piles are two trays under it (Missed it on the left, Got it on
   the right), then the tools. The paper sheet steps aside for it
   (`.desk-sheet:has(.on-desk)` in `globals.css`).
 - **Studying.** Click the card (or press Enter or Space) to turn it over, then click a
   pile, or press → for Got it and ← for Missed it while the card or a pile has focus. A
-  card can be sorted without turning it over. When the deck is done, a paper note in the
+  card can be sorted without turning it over. In the laptop layout, each non-empty pile's
+  top card shows its term. **View** on the pile label or **View cards** below the phone tray
+  opens `components/study/PileModal.tsx` (`<dialog>`) with every card in that pile (clue and
+  term). Forward-only assessments hide the pile terms and View buttons (#102). When the
+  deck is done, a paper note in the
   middle shows the score. The Missed it pile then deals its cards again (practice, not
   saved), and *Review Again* or *Try Again* starts the whole deck over.
 - **The pencil** (`components/desk/Pencil.tsx`) opens the card editor. The set page
@@ -224,10 +245,13 @@ score and report the same way (`components/study/logic.ts`, moved out of
   `aria-hidden` paper with no words on it. Long clues and terms get smaller type, and the
   card scrolls if they still don't fit.
 - **Accessibility.** The flip button is the slot under the middle card, so it stays in
-  place from card to card and focus is never lost. Progress (*Card 3 of 10*) and the pile
-  counts are in a live region. Focus moves to *Next card* after a typed answer is
-  checked, and to the finish note at the end. Controls are at least 44 px. With
-  `prefers-reduced-motion`, cards jump to their place and only fade.
+  place from card to card and focus is never lost. In Flip mode the middle card itself
+  takes the pointer, so long text scrolls with the mouse wheel, and clicking it flips the
+  card and focuses the flip button without drawing the keyboard focus ring (#205).
+  Progress (*Card 3 of 10*) and the pile counts are in a live region. Focus moves to
+  *Next card* after a typed answer is checked, and to the finish note at the end.
+  Controls are at least 44 px. With `prefers-reduced-motion`, cards jump to their place
+  and only fade.
 
 ### Quizzes on the desk (desk redesign, phase 4)
 
@@ -253,8 +277,11 @@ layout hook (`useDeskLayout`), so it reads the same way on a laptop and a phone.
 - **Moving on.** *Next question* (*Next statement* in true or false, *See your score* on
   the last one) puts the card on the Right or Wrong pile. The piles are only paper
   (`aria-hidden`): answers are given on the slips, and the counts are read out with the
-  progress above the desk (*Question 3 of 10*). There's no going back, as in the
-  flashcard desk.
+  progress above the desk (*Question 3 of 10*).
+- **Previous** brings answered questions back to the middle, skipping mixed-quiz part cards.
+  The flashcard desk supports the same review in Flip and Type modes. Both desks track the
+  review position separately from the next unanswered card. Answers and piles stay fixed
+  while reviewing, and practice passes keep their own answers.
 - **A mixed quiz** goes part by part (`byPart()`), and each part opens with its own card:
   *Part II*, *True or false*, *3 questions*, with **Begin Part II**. The last question of a
   part says *On to Part III*. Part III is typed on the card with the same line to type on
@@ -267,7 +294,7 @@ layout hook (`useDeskLayout`), so it reads the same way on a laptop and a phone.
 - **Focus.** Picking an answer (or checking a typed one) moves focus to *Next*; *Next*
   moves it to the new card's words (a typed card puts it on the line to type on), and the
   last one to the finish note. The card's words show no focus ring, as they aren't a
-  control. Read aloud and Auto are under the card, as for flashcards; Auto also reads a
+  control. Read aloud is under the card, as for flashcards; it also reads a
   part's card (*Part 2. True or false. 3 questions.*).
 - **Scoring is unchanged:** the first time through, each answer is reported in the
   quiz's order (`reportAnswer()`), and the server scores it in `lib/attempts.ts`.
@@ -387,7 +414,7 @@ new ones included, gets it without doing anything):
    (#70). The sheet says what it found, with a switch (*Use it as notes*) when that's
    wrong. Notes must be 20 to 30,000 characters (`pastedTextProblem()`), with a counter.
    The **"Make me 10 medium flashcards"** card (`components/make/MakeCard.tsx`) sets how
-   many (5, 10, 15, 20 or 30, #65), how hard and what kind (#68, #69): each word opens
+   many (5, 10, 15, 20, 30, 40 or 50 as presets, or any whole number from 5 to 50, #104), how hard and what kind (#68, #69): each word opens
    paper slips (`components/desk/SlipMenu.tsx`) with a line saying what each choice is.
    **Make my deck** sends it. Nothing is saved yet. While the AI works, the notes sheet
    turns into **the deck being made** (`components/make/MakingDeck.tsx`): a pencil writes
@@ -411,8 +438,8 @@ new ones included, gets it without doing anything):
      ignored.
    - The spread has Save and the source's credit; **Start studying** gathers the cards and
      the study screen takes over on the same URL.
-2. **`POST /api/generate`** (`app/api/generate/route.ts`, `maxDuration = 90`):
-   - Checks the caller's **daily limit** first (#63). Over it, the answer is 429 and the AI
+2. **`POST /api/generate`** (`app/api/generate/route.ts`, `maxDuration = 150`):
+   - Checks the shared and per-person **daily limits** first (#63, #133). Over either limit, the answer is 429 and the AI
      isn't called. See "Daily generation limits" below.
    - Checks the file again with the page's rules (`fileProblem()` in `lib/sources.ts`):
      a known type, at most 4 MB (Vercel refuses requests over about 4.5 MB), and a clear
@@ -423,15 +450,20 @@ new ones included, gets it without doing anything):
      way the server does) and sends only the text: a `pages` field, the pages as a JSON
      list of strings, and a `fileName`. A 12 MB, 300-page lecture went up as 32 KB. The
      upload page shows *Reading your PDF on this device (12 of 140 pages)* while it
-     works, a few pages at a time so the tab doesn't freeze. The server checks `pages`
+     works. It yields between page batches using message tasks so background-tab
+     timer throttling does not delay reading (#132). The server checks `pages`
      like any other input (`parsePages()` in `lib/pdf-pages.ts`: a list of strings, 1 to
      2,000 pages, at most 3.5 MB) and then does exactly what it does for a PDF it read
      itself (`pageUnits()`, so long documents are sampled and quotes name the right
-     page). Only a PDF with more text than a request can hold (thousands of dense pages)
-     has its pages trimmed to one length, never dropped (`fitPages()`). When the browser
+     page). `fitPages()` trims each page to the same limit when the text exceeds the
+     request budget. If the encoded text still exceeds the budget at that limit, it
+     samples evenly from the beginning through the end and leaves empty slots for
+     skipped pages to preserve the original page numbers (#132). When the browser
      can't read a PDF, or it is pictures of pages (a scan, #73), the file itself is sent
      as before, which only works up to 4 MB: a bigger scan gets a plain message instead.
      A password-protected PDF and one with more than 2,000 pages get their own messages.
+     If the PDF reader fails to load and the file is too large to send, the page asks
+     the student to check their connection and refresh or paste the text (#132).
      The browser accepts PDFs up to 100 MB (`pickedFileProblem()`); `fileProblem()`, which
      the server uses for a file actually sent to it, is still 4 MB.
    - Extracts text: PDFs with `unpdf`, TXT as UTF-8, and Word and PowerPoint with
@@ -473,7 +505,7 @@ new ones included, gets it without doing anything):
      otherwise its first words (`titleFromText()`), and `sourceFilename` is null.
    - Calls `generateStudyItems(text, studyType, { count })` and returns
      `{ title, sourceFilename, studyType, items, model }`. `count` comes from the form:
-     any whole number from 5 to 30, otherwise 10 (`parseQuestionCount()` in
+     any whole number from 5 to 50, otherwise 10 (`parseQuestionCount()` in
      `lib/study-types.ts`). An unknown study type falls back to flashcards.
    - Never sends raw API errors to the browser; details go to the server log.
    - **Progress** (`lib/generation-progress.ts`): a normal request gets one JSON answer. The
@@ -498,14 +530,29 @@ new ones included, gets it without doing anything):
    studying**, `StudyViewer`, both on the **same URL** (`/`), so *Exit* on either clears the
    result instead of navigating (it asks first if the guide isn't saved and isn't in
    History either).
-4. **Usage log** (#62): every request to `/api/generate`, successful or not, gets a row in
-   `generation_logs`. The row is reserved by the limit check and filled in with Next's
-   `after()`, after the response has been sent, so logging never slows the user down.
-   It also waits for the generation itself to finish: with progress on, the response can
-   end first (the student closes the page) while the AI is still working, and the row
-   must still get the real outcome, or an abandoned request would be saved as a failure
-   that doesn't count toward the daily limit. The upload page sends the user's token when signed
-   in, so the log knows who generated it. See "Admin: AI usage" below.
+4. **Generation lifecycle (#188).** The browser registers an owned run through
+   `POST /api/generate/run` (`app/api/generate/run/route.ts`). `/api/generate` starts it and
+   reserves its guide log. Each actual provider attempt claims a durable slot just
+   before dispatch. The run row lock orders claims, explicit cancellation, and
+   publication. If cancellation wins, later claims and History writes are refused.
+   An attempt whose slot was already committed can still run and retains its charge.
+   If publication wins, cancellation preserves the completed guide.
+   - **Browser controls.** `lib/generation-request.ts` manages the run and a bounded
+     same-owner refresh if cancellation credentials expire. `components/make/useGenerationLeave.tsx`
+     and the shared accessible `components/ModalDialog.tsx` offer Stay or Cancel
+     generation and leave. `components/make/GenerationOutcome.tsx` reports the result
+     on the destination page. Browser close or reload sends a best-effort cancellation.
+   - **Unexpected disconnect.** A closed response stream stops writing progress.
+     Generation continues within the server's execution budget, and a signed-in user
+     can recover a completed result through History. Guests still incur usage and have
+     no History. The Node function keeps its existing 150-second limit. Hosted execution
+     can end early, so recovery after a real hosted disconnect must be verified.
+   - **Usage log and result.** `lib/generation-runs.ts` wraps the service-role lifecycle
+     RPCs. `generation_logs` tracks guide outcomes, and Next's `after()` waits for the
+     operation to finish even if the stream closes. Result publication keeps the History
+     row and tries the source separately. If the file would exceed the 25 MiB per-user
+     or 150 MiB global budget, the guide is returned and can still be saved. A refused
+     History insert is reported with a save option. Other database failures remain errors.
 5. **Save** (optional, requires sign-in): `POST /api/save-set` verifies the user's token,
    checks the study type and every card with the card editor's rules (`validateCards()`,
    400 otherwise, #68) and inserts the set and cards with the **service-role** key. If the
@@ -528,9 +575,21 @@ new ones included, gets it without doing anything):
 | 2 | `gemini-3.5-flash-lite` | 2 | 25s, +0.5s per question over 10 | Same request; separate quota |
 | 3 | `gemma-4-26b-a4b-it` | 1 | 40s, +1.5s per question over 10 | Last resort: slow (~26–33s for 10) and sometimes fails |
 
-- The whole generation is capped at **75 seconds**.
-- **429 (quota used up)** skips straight to the next model.
-- **503/5xx, timeouts, network errors, and empty or invalid output** are retried with
+- The base generation budget is **75 seconds**. Each question above 30 adds 2.5 seconds to the total budget and 1.5 seconds to each model timeout. A timeout on a deck above 30 sends the request to the next model.
+- **Provider quota.** The canonical outbound model ID keys the durable ledger, including
+  retries, fallback, failures and uncertain sends. The main model defaults to 20 requests
+  per Pacific day through the service-only `provider_request_limits` setting. An Admin's
+  `overall` guide limit can lower the main-model cap. The existing per-person and overall
+  guide limits still decide whether the operation can start. Flash-Lite and Gemma have
+  separate counters and optional limits. Their defaults defer to provider limits. A database
+  lock orders concurrent reservations, and a unique model/day slot backs the enforcement.
+  The ledger survives restarts and applies to both managed and legacy callers.
+- **Fallback.** A model-specific local refusal or provider HTTP 429 advances to the next
+  model. Accounting failures stop dispatch. The main-only migration hold applies for the
+  current Pacific day when older activity might overlap cutover. Reset uses
+  `America/Los_Angeles`, including daylight saving. Other callers on the same Gemini
+  project need coordinated accounting. [Gemini rate limits](https://ai.google.dev/gemini-api/docs/rate-limits)
+- **503/5xx, standard deck timeouts, network errors, and empty or invalid output** are retried with
   exponential backoff plus jitter.
 - **Other 4xx errors** (bad request, bad key) fail immediately.
 - Users only ever see "The AI is busy right now…" or a generic error message.
@@ -655,12 +714,21 @@ part) and Gemma (no streaming) are sent whole.
   **When the owner edits cards**, `replace_set_cards()` clears the quote of a card whose
   question or answer changes, as the sentence may no longer back it; a card that only
   moves, or gets new wrong choices, keeps it.
+- **Read through `study_set_source()`** (#116), with the set, so a class's students only
+  get them when their teacher shares the set's source material. Once
+  `20261121000310_private_card_quotes.sql` is applied they're kept apart, in
+  `private.card_source_quotes`: the two columns stay as write inputs, and a trigger moves
+  what's written there and drops the quote of a card whose question or answer changes.
+  See "Sharing source material with a class" below.
 
-### Editing a saved study set (#55)
+### Editing a saved study set (#55, #105)
 
 - The set's owner sees **Edit cards** (the pencil on the desk) on `/sets/[id]`. `components/CardEditor.tsx`
-  lets them change questions and answers, delete cards, add cards (up to 50) and reorder
-  them. For multiple choice they edit the 4 choices and pick the correct one with a radio
+  has two tabs: **All cards**, which lets them change questions and answers, delete cards,
+  add cards (up to 50) and reorder them, and **Enter cards** (#105), which saves new cards
+  one at a time while keeping the form open and focused for the next card (building each
+  request from the last saved cards plus the new one so any unsaved edits in *All cards*
+  stay unsaved). For multiple choice they edit the 4 choices and pick the correct one with a radio
   button. Cancel asks first if anything changed.
 - **Saving is all at once.** `PUT /api/sets/[id]/cards` gets the whole list in display
   order: cards with an `id` are kept and updated, cards without one are new, and the
@@ -675,7 +743,7 @@ part) and Gemma (no streaming) are sent whole.
   explanation. Errors name the card ("Card 3: write a
   question.") and come back with a `cardIndex` so the editor can outline that card.
 - **Only the owner, checked twice:** the route looks the set up with `user_id = caller`
-  (`lib/sets.ts`, so others get 404, including admins and legacy ownerless sets). Then
+  (`lib/sets.ts`, so others get 404, including admins). Then
   `public.replace_set_cards()` re-checks the owner.
 - **All or nothing:** `replace_set_cards()` is one transaction. It locks the set's row so
   two saves queue up, rejects card ids that aren't in this set and ids sent twice (the
@@ -709,10 +777,67 @@ part) and Gemma (no streaming) are sent whole.
   (with sentences quoted from the user's document) stay until the user removes them, or
   their account is deleted.
 
+### Source files (#111)
+
+*View source file* shows the file a guide was made from: on the new deck right after it's
+made (the file is still in the browser, signed in or not), and later in History and on the
+saved set, for its owner only.
+
+- **What's kept:** `/api/generate` passes the file to `addToHistory()`, which keeps it in
+  `guide_source_files` as base64 text, beside the History entry. A PDF the browser read
+  (#44) arrives as its pages' text; signed in, the browser also sends the original when both
+  fit in one 4 MB request, only to be kept (the AI reads the pages, and the server doesn't
+  read the PDF again). Otherwise the pages' text is kept (kind `pdf-text`). Signed-out
+  guides keep nothing, and guides made before #111 have no file.
+- **One copy:** saving the guide as a set (`markSaved()`) gives the set the same row
+  (`set_id`, filled in by a trigger on `guide_history`, only for a set of the file's owner).
+  Deleting the History entry or the set only unlinks it; the row goes with the last of the
+  two.
+- **Room:** the files are in Postgres, and the free plan's database turns read-only at
+  500 MB, so a trigger limits them: up to 25 MB of files a user, and 150 MB for everyone.
+  When a new file doesn't fit a user's space, the files of their oldest unsaved guides make
+  room; it isn't kept if their saved sets' files fill the space, or if everyone's space is
+  full. The guide is made either way, without *View source file*. The limits are in
+  `private.source_file_room()`. Moving the files to Supabase Storage would lift them.
+- **Reading:** `components/SourceFileViewer.tsx` reads the row with the user's session (RLS:
+  only the owner, by History entry or by set), shows a PDF or a photo in the page and the
+  text of a TXT, Word or PowerPoint file, and offers a download.
+- **Checked by** `supabase/tests/guide-source-files-check.sql`: only the owner reads it,
+  saving shares the row, either side can be deleted first, and both limits.
+
+### Sharing source material with a class (#116)
+
+A set's source material is its file (see "Source files" above) and its cards' quotes. The
+set's owner always sees both; a class's students see them only when the teacher shares
+them, which is off unless turned on.
+
+- **One setting per class item:** `assignments.allow_source_material`, set with **Share
+  source material with students** in **Assign to class**, or with the checkbox under the
+  item on the class page (`PATCH /api/teacher/classes/[id]/assignments/[assignmentId]`
+  with `{ allowSourceMaterial }`, on its own).
+- **Read through one function:** the set page asks `study_set_source(set, classItem)`
+  (SECURITY DEFINER, for `anon` and `authenticated`) for the file's name and the quotes,
+  and *View source file* asks it for the file. It answers the set's owner. For a
+  student, it answers only with the id of a class item (`?assignment=` or `?material=`,
+  which *My classes* puts in the link) of one of their classes, for this set, posted by
+  the set's owner, with sharing on. A bare set link, another class's item, sharing turned
+  off, or leaving the class gets nothing.
+- **Two migrations:** `20261121000300_class_source_material.sql` adds the setting and the
+  function, and is safe to apply before the code reaches the live site. Until
+  `20261121000310_private_card_quotes.sql` is applied, the quotes are still on the cards,
+  where a class's students could read them through the API, so sharing only hides them on
+  screen. That migration moves them to `private.card_source_quotes`. Apply it with the
+  release to `main`: older builds read the quotes from the cards and would show none.
+- **Checked by** `supabase/tests/class-source-material-check.sql` (who gets what) and
+  `card-quotes-private-check.sql` (after the move: hidden from the cards, kept for a card
+  that only moves, dropped for a rewritten one, gone with the card).
+
 ## 2. Auth and roles
 
-- **Sign-in:** Google OAuth through Supabase (`lib/auth.ts`). Anyone can generate and
-  study without signing in; saving requires sign-in.
+- **Sign-in:** Google OAuth through Supabase (`lib/auth.ts`). Google always shows its
+  account chooser (`prompt: 'select_account'`), so a shared computer doesn't sign in as
+  whoever used it last. Anyone can generate and study without signing in; saving requires
+  sign-in.
 - **Roles** (`public.profiles.role`): `student` (default), `teacher`, `admin`.
   - A trigger on `auth.users` creates a student profile at sign-up. It catches its own
     errors, so it can never block a sign-up.
@@ -727,7 +852,8 @@ part) and Gemma (no streaming) are sent whole.
     signed-in user who is still a default student with an empty `role_chosen_at`. That
     includes existing users on their next visit. It sits on top of the current page
     instead of navigating, so a save that's finishing after the Google redirect keeps
-    running.
+    running. It is a native modal (`components/ModalDialog.tsx`) that Escape can't
+    close, and Tab stays inside it; the two role choices are one tab stop (#208).
   - `POST /api/profile/role` accepts only `student` or `teacher`, and only once. It
     updates the row only `where role = 'student' and role_chosen_at is null`, so it can't
     overwrite a role an admin assigned, and two parallel requests can't both succeed. If
@@ -806,6 +932,25 @@ live database's keys were checked on 2026-11-14: they match the migrations.
 - **Leaving** (`DELETE /api/student/classes/[id]`) removes only the caller's own
   membership. Rejoining needs the class's current code.
 
+### Class files (#112)
+
+- **Posting:** the class page has **Class files** (`components/ClassFiles.tsx`), where the
+  teacher posts a PDF, Word, PowerPoint, TXT or image file of up to 4 MB, or removes one.
+  The browser sends the original file to `POST /api/teacher/classes/[id]/files`. The
+  server checks the teacher's role and class ownership, saves the bytes as base64,
+  and schedules email after the insert succeeds. Database checks enforce file names,
+  types and sizes. File removal still goes through the database's RLS policy.
+- **Downloading:** under each class on **My classes**, *Class files* opens to the list;
+  members and the teacher can read the rows (RLS), and a download fetches that one row's
+  bytes. Leaving the class, or being removed, ends access. Files go with their class.
+- **Room:** the files are in Postgres, and the free plan's database turns read-only at
+  500 MB, so a trigger limits them: 50 MB for all of a teacher's classes, 100 MB for
+  everyone (`private.class_file_room()`). A file that doesn't fit is refused with `PT413`
+  (HTTP 413), whose hint says whose room is full, and the page says which. Moving the
+  files to Supabase Storage would lift the limits.
+- **Checked by** `supabase/tests/class-file-posts-check.sql`: types, names and sizes, who
+  can post, read and remove, former members, both limits, and deleting the class.
+
 ### Assigning sets to classes (#56)
 
 - On a set they own, teachers (and admins) get **Assign to class**
@@ -828,6 +973,107 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   a set while it's assigned to a class they're in (`private.is_assigned_to_me()`). Cards
   are now readable exactly when their set is. Unassigning, leaving the class, or the
   teacher deleting the set or class removes access immediately.
+- **Assignments, quizzes and learning materials (#115):** each class item has a
+  `category`. Teachers pick it in **Assign to class** and can change it on the class page,
+  which lists the three apart, as **My classes** does. Assignments and quizzes differ only
+  in name: due dates, scores in the Grade Book, a tag on the student's deck. A learning
+  material is for practice: it has no due date (cleared when an item becomes one, and
+  refused by a check), it opens without `?assignment=`, so attempts on it are private
+  practice (`resolveAssignment()` won't link one), and it's left out of the Grade Book,
+  the class averages and the most-missed questions. That includes scores from before it
+  became one: `private.teaches_student_in_assignment()` skips materials, so RLS hides them
+  too. Making a graded item a material asks first; making it an assignment or quiz again
+  brings its scores back.
+- **Forward-only assessments (#102).** `assignments.allow_back` defaults to `true`.
+  Teachers choose the setting when posting an assignment or quiz and can update it
+  on the class page. When the study page opens a class link, it reads the assignment
+  through Supabase RLS using the item and set IDs. It verifies the category before
+  loading the desk. The desk reads the setting when it opens. In a forward-only
+  assessment, the flashcard mode stays fixed after the first advance. Learning materials
+  allow review, and changing an item back to a graded category restores its setting.
+
+### Student notifications (#110)
+
+- **Email delivery:** New assignments, quizzes, learning materials, and files trigger
+  email after the teacher's post is saved. The service-role-only
+  `class_post_email_recipients()` function returns verified addresses for students who
+  were enrolled when the item was posted and are still enrolled. Messages are sent
+  individually via Resend batches and contain only the post category and a link to
+  My Classes. Title, file contents, and the class roster stay in FlashForge.
+- **Rollout:** Follow the [post-merge release checklist](RELEASE_CHECKLIST.md#student-email-notifications)
+  before enabling delivery. Email runs after the response and retries transient failures once with the same
+  idempotency key, and logs failures without addresses. It does not queue failed
+  batches for later delivery. The post is available in the app even if email fails.
+- **The bell** (`components/desk/NotificationBell.tsx`) is on the front of the card box,
+  for signed-in students only. It lists what their classes' teachers posted, newest first
+  (`buildStudentNotifications()` in `lib/student-notifications.ts`): assigned sets,
+  quizzes and learning materials from `/api/student/classes`, and class files (the
+  `class_files` rows' names and dates, not their bytes). Picking one opens it and marks it
+  read; *Mark all as read* marks them all.
+- **When it reloads:** when a page opens, when the bell is opened, when the window gets
+  focus, and when this tab assigns a set (`AssignPanel` sends `TEACHER_POST_EVENT`). It
+  also subscribes to Supabase Realtime changes on `assignments` and `class_files` and to a
+  `teacher-post` broadcast, but nothing sends the broadcast, and neither table is in the
+  `supabase_realtime` publication (checked on the live database on 2026-11-28), so no
+  changes arrive. Live updates need a migration. Publishing `class_files` as it is would
+  send each file's base64 bytes with every change, so a small notifications table (or a
+  publication column list) is the better way.
+- **Read or not** is kept per student in the browser (`localStorage`, or memory when
+  storage is blocked), so another device shows everything as unread.
+- **Screen readers** hear about posts found after the first load ("1 new post from your
+  teachers"); the bell's label carries the unread count.
+- **Placement:** on a phone the list hangs from the card box's front, as wide as it; from
+  640 px it hangs from the bell, 384 px wide, and opens to the right, since the card box
+  is at the left of the screen.
+
+### Teacher and admin activity notifications (#182, #183)
+
+- **In-app bell** (`components/desk/ActivityNotificationBell.tsx`, rendered by `CardBox.tsx`
+  for `teacher` and `admin` profiles): polls `/api/teacher/notifications` or
+  `/api/admin/notifications` (`lib/activity-inbox-route.ts`) on load, every 30 seconds while
+  the tab is visible, on window focus, and when opened. Read state is stored in Postgres per
+  recipient (`read_at`), so marking one or all alerts read syncs across browsers and devices.
+  Each recipient keeps their 100 most recent alerts.
+- **What admins receive (#182):** Postgres triggers (`private.capture_admin_activity()`) on
+  `auth.users` (registration and account deletion), `auth.sessions` (every new sign-in),
+  `profiles` (display-name edits), `guide_history`, `flashcard_sets`, `attempts`, `classes`,
+  `class_members`, `assignments`, `class_files` and `audit_log`, plus post-response
+  `scheduleAdminActivity()` calls in `lib/admin-activity-email.ts` (`Saved a study set`,
+  `Edited study cards`, `Chose an account role`, `Left a class`, `Removed a student from a
+  class`), call `public.queue_admin_activity()`. Alerts show the event, timestamp, and
+  the person's current display name: `GET /api/admin/notifications`
+  (`lib/activity-inbox-route.ts`) looks up `profiles.display_name` for the alerts'
+  `actor_id`s with the service-role client and adds it as `actor_name`. An account without
+  a name, or a failed lookup (reported as a handled server error), shows the `actor_id`
+  instead, which is searchable on **Admin → Users** via `admin_list_users()`. Deleting an
+  account cascades identifiable alerts away and records an unattributed `Deleted an
+  account` alert.
+- **What teachers receive (#183):** triggers (`private.capture_teacher_activity()`) on
+  `class_members` and graded `attempts` record `Student joined your class`, `Student
+  completed an assignment`, and `Student completed a quiz` in `private.teacher_activity_inbox`
+  for the class's teacher (when `profiles.role = 'teacher'`). Private practice, learning
+  materials, and other teachers' classes produce nothing, and a composite foreign key to
+  `class_members` cascades a student's alerts and pending teacher emails away if they leave
+  or are removed.
+- **Email worker and Resend quota:** `private.admin_activity_email_settings` starts with
+  `enabled = false` and `teacher_email_enabled = false`. To stay well within Resend's
+  100-emails/day free limit (shared with student class-post emails), `queue_admin_activity()`
+  only queues admin emails for **new user registrations** (`New user registered`), leaving
+  sign-ins and other activity in the in-app bell; teacher emails cover class joins and
+  completed assignments/quizzes when `teacher_email_enabled` is turned on. A Supabase
+  `pg_cron` job calls `POST /api/internal/admin-activity-email` (authenticated with an
+  HMAC-SHA256 signature over the Unix timestamp using `ADMIN_NOTIFICATIONS_SECRET`) only
+  when due `pending` rows exist, and a daily `pg_cron` cleanup job prunes
+  `cron.job_run_details` and queue rows older than 7 days. `claim_activity_emails()`
+  re-verifies the recipient's current role, confirmed email, and SHA-256 email hash under a
+  2-minute lease (`FOR UPDATE SKIP LOCKED`), and `deliverActivityEmails()` sends via Resend
+  with a stable `Idempotency-Key` and retries transient failures for up to 23 hours.
+- **Deploy order:** apply `20261207000100_admin_activity_email.sql` and
+  `20261208000100_teacher_activity_notifications.sql` to the live Supabase database
+  **before** deploying the app, since open admin and teacher tabs call
+  `list_admin_activity_inbox()` and `list_teacher_activity_inbox()` immediately (see
+  [RELEASE_CHECKLIST.md](RELEASE_CHECKLIST.md#admin-activity-notifications-182)).
+
 ### Study results (#57)
 
 - **Every finish on a saved set is saved** for signed-in users. `StudyViewer` reports what
@@ -842,7 +1088,7 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   Multiple choice is scored as before. Flashcards can also be typed (#66, below).
 - **The server does the scoring** (`lib/attempts.ts`). The browser sends only card ids
   and what was picked, typed or marked, plus how a flashcard set was studied (`mode`). The server checks that the caller can open the set
-  (they own it, it's a legacy set, or it's assigned to a class they're in: the same rule
+  (they own it, or it's assigned to a class they're in: the same rule
   as RLS), compares each pick with the real answer using `normalizeChoice`, and stores
   the score plus a per-card `answers` list. Answers for cards that no longer exist are
   dropped; if none are left (the owner rewrote the set mid-study), the route answers 409.
@@ -934,14 +1180,23 @@ live database's keys were checked on 2026-11-14: they match the migrations.
 
 - **Match** splits the set into rounds of up to 5 cards, as evenly as possible
   (`matchRounds()` in `lib/study-types.ts`): 12 cards are 4 + 4 + 4, never 5 + 5 + 2.
+- While the AI is still writing the set, rounds already played and the one on the desk
+  keep their cards; only the cards after them are split again as new ones arrive
+  (`extendMatchRounds()` in `components/study/FlashcardDesk.tsx`, #204). In Missed it
+  practice the split counts the practice cards, not the whole set.
 - Each round lays its clues out as paper slips with its terms beside them (shuffled, and
   never in the clues' order); on a phone the terms sit in two columns above the clues
-  (`components/study/MatchBoard.tsx`). The student picks a clue and then its term, or a
-  term and then its clue. A right pair stays together with a brass edge, and the clue
-  shows its term and, if it has one, its quote. A wrong pick flashes red pencil and the
-  student tries again, but that clue counts as missed. **Next round** (or **See
-  results**) appears once every clue is matched, and the round's cards go to the piles.
-- Each card's answer is the **first** term picked for its clue (`chosen`). It counts if it reads
+  (`components/study/MatchBoard.tsx`). The student picks a clue and then a term, or a
+  term and then a clue, to pair them. Nothing is checked yet (#119): each pair takes its
+  own tint (soft blue, purple, teal, orange or pink) and a numbered tag, shared by both
+  slips. Picking a paired slip takes it out of its pair so it can be paired again, and
+  pairing a slip with one from another pair moves it there. **Submit Answers** turns on
+  once every clue has a term and checks the whole round at once: right pairs turn green
+  with a check, wrong ones red pencil with the right term written under the clue, and
+  each clue shows its quote if it has one. **Next round** (or **See results**) then
+  sends the round's cards to the piles.
+- Each card's answer is the term it was paired with when the round was submitted
+  (`chosen`). It counts if it reads
   the same as the card's own answer (`normalizeChoice`), so two cards with the same
   answer can't be "wrong" for swapping. `POST /api/attempts` gets `mode: "match"` and the
   server scores it the same way. Teachers see *Matched* on these attempts, and wrong
@@ -949,19 +1204,20 @@ live database's keys were checked on 2026-11-14: they match the migrations.
 
 ### Reading cards aloud (#77)
 
-- **Read aloud** (a brass button under the card, on the flashcard and the quiz desk)
-  reads what's on screen: the
-  question (with the choices, or "True or false?" before a statement), the answer once a
-  flashcard is flipped, the right answer and any explanation once a question is answered,
-  in matching the round's clues, and a mixed quiz's part card (*Part 2. True or false. 3
-  questions.*). **Auto** reads each card as it appears and the answer when a card is
-  flipped; moving on, finishing or leaving stops the reading.
+- **Read aloud** (a brass switch under the card, on the flashcard and the quiz desk; one
+  control since #117, which merged the old Read aloud button and Auto switch). Turning it
+  on reads what's on screen straight away: the
+  question (with the choices, or "True or false?" before a statement), in matching the
+  round's clues, and a mixed quiz's part card (*Part 2. True or false. 3 questions.*).
+  While it's on, each card is read as it appears, the answer once a flashcard is flipped,
+  and the right answer and any explanation once a question is answered. Turning it off,
+  moving on, finishing or leaving stops the reading.
 - It uses the browser's built-in speech (`speechSynthesis` in `lib/speech.ts`): free, no AI
   requests, and on most phones it works offline. Where a browser can't speak, the
-  controls aren't shown. The voice is the device's default, at 0.95 speed.
-- Auto is remembered on the device (`localStorage`, falling back to the open page if
-  storage is blocked). Both values are read with `useSyncExternalStore`, so the page
-  renders the same on the server and in the browser.
+  control isn't shown. The voice is the device's default, at 0.95 speed.
+- The switch is remembered on the device (`localStorage` key `flashforge_read_aloud`,
+  falling back to the open page if storage is blocked). Both values are read with
+  `useSyncExternalStore`, so the page renders the same on the server and in the browser.
 
 ### Student results for teachers (#58)
 
@@ -1067,57 +1323,138 @@ live database's keys were checked on 2026-11-14: they match the migrations.
   (service role only). Logging never throws: a lost log line is only written to the
   server log.
 
-### Daily generation limits (#63)
+### Daily generation limits (#63, #133)
 
 - **Per role, per quota day** (Pacific time): the defaults are signed out 2, student 5,
   teacher 15 and admin no limit. They're stored in `app_settings` (server-only), and
-  admins change them in the **Daily limits** box on `/admin/usage`
+  admins change them alongside the overall cap in the **Daily limits** box on `/admin/usage`
   (`PUT /api/admin/limits`). Changes apply from the next request, without a redeploy, and
   each change is logged in `audit_log` (`settings_change`, from → to).
 - **Who's counted:** signed-in users by account. Signed-out visitors are counted by an
   HMAC-SHA256 of their IP (`x-forwarded-for`, set by Vercel), keyed with
   `IP_HASH_SECRET` or the service-role key, so IPs are never stored.
-- **No slipping past it with parallel requests:** `public.start_generation()` takes a lock
-  for that caller, counts today's finished guides plus requests still running, and then
-  either reserves a "running" log row (`success` null) or refuses. A refusal is logged as
-  `limit`, and the next Pacific midnight comes back as `resets_at`. Failed generations
-  don't use up guides, and a running row older than 2 minutes (a crashed request) stops
-  counting.
+- **Shared cap.** **Everyone combined** defaults to 20 attempts for all callers, including
+  admins and guests. It counts finished guides, failures after contacting the AI, and
+  unresolved reservations. A request that fails before reaching the AI releases its slot
+  when its outcome is logged. Unresolved reservations count until the quota day ends
+  because they may already have used the AI. The cap counts attempts, and an attempt
+  can make multiple model requests through retries or fallbacks.
+- **Parallel requests.** `public.start_generation()` locks the settings row while it
+  checks the limits and either reserves a running log row (`success` null) or records a
+  refusal. The AI runs after the reservation commits. The separate per-person guide
+  limit counts finished guides and running rows less than two minutes old.
 - **Failed guides that asked the AI have their own cap** (#41), the same size as the
   role's limit. Otherwise a guide that keeps failing (a photo with nothing to study in
   it, say) could be repeated all day on the shared AI quota. A failure counts when its
   log row has `requests`, so failures before the AI is asked (a file that's too big, a
   page that can't be read) and refusals don't. `start_generation()` says which limit
-  refused (`reason`: `guides` or `failures`).
-- **Over the limit:** 429 with *"You've reached today's limit of N study guides."*, or
-  for failures *"Too many of your study guides couldn't be made today, so new ones are
-  paused to save the AI's daily quota."* The
-  upload page adds when more can be made, in the user's own time zone. If the check
-  itself fails (database trouble), the guide is generated anyway: the limits are about
-  sharing the quota fairly, not security.
+  refused in the `reason` field (`guides`, `failures`, or `overall`).
+- **Over the limit.** The API returns 429 and the next Pacific midnight as `resets_at`.
+  The upload page explains which limit was reached and shows the reset in the user's
+  time zone. If the database can't reserve a slot, the API returns 503 before calling the AI.
 - The dashboard leaves out running requests and refusals, and shows refusals separately
   ("refused by the daily limits").
 
 The plan for teacher and admin features is tracked in #50.
 
+### Live games (#26)
+
+A room of friends plays one deck at the same time, in the style of jklm.fun's PopSauce:
+the same question for everyone at once, a countdown, and more points for faster right
+answers. Pages: `/play` (a nickname, then *Open a room* or a code to join) and
+`/play/[code]` (the room). There's no API route, table or migration: **the host's browser
+runs the game**, and the browsers talk through Supabase Realtime.
+
+- **The rules** (`lib/live-game.ts`, no React): a room is in the lobby, a question, its
+  answer (the *reveal*) or the end. The host's `HostState` holds the deck with its
+  answers, the players and every answer; `roomView()` turns it into the `RoomView` that
+  every browser gets, which never has an answer before the reveal, or anyone's pick.
+  - **Points:** 50 for a right answer plus up to 50 for the time left (`pointsFor`).
+    Choice questions (multiple choice, true or false) take one pick, kept secret until the
+    reveal. Typed ones (flashcards, a mixed quiz's Part III) can be guessed until right, up
+    to 20 guesses, with `checkTypedAnswer` (*close*, one typo, counts). `toLiveCards()`
+    decides which: a choice card whose answer isn't one of its slips is asked as a typed one.
+  - **The clock:** 10, 20 or 30 seconds a question (20 by default). The answer shows when
+    time is up or everyone still here has answered (typed: got it or ran out of guesses),
+    for 4 seconds, then the next question starts on its own.
+  - **Players:** up to 30 (`MAX_PLAYERS`); the next ones are turned away. Nicknames are
+    cleaned up and made unique ("Sam 2"). Late joiners start from 0. A player who leaves is
+    taken off the lobby, but stays greyed out in a game with their points. The host plays
+    too unless they switch *Play too* off. Standings share a place on the same score (1, 1, 3).
+  - **Room codes:** 4 characters from the class join-code alphabet (no look-alikes). Before
+    claiming one, a new host asks for that room and waits 1.5 s for a host to answer
+    (`roomTaken`).
+- **The messages** (`lib/live-room.ts`), on two public broadcast channels per room:
+
+  | Channel | Who sends | Who listens | What |
+  |---|---|---|---|
+  | `live:K7MQ` (the room) | The host only | Every browser in the room | `room`: the `RoomView` |
+  | `live:K7MQ:host` (the inbox) | Players, over Realtime's REST API (`POST /realtime/v1/api/broadcast/{topic}/events/{event}`, `apikey` header only), without joining | The host only | `hello` (send me the room), `join`, `answer`, `ping` (still here), `leave` |
+
+  Answers go to the host alone because Realtime counts a message once for every browser it
+  reaches, and the free plan allows about 100 a second per project: answers sent to the
+  whole room would use that up in a class-sized game, and anyone could read everyone's
+  answers. For the same reason the host sends the room at once when the phase changes, but
+  otherwise at most every 250 ms in a small room and every 1.5 s in a big one
+  (`sendInterval`, about 20 deliveries a second). Presence isn't used (its own limit is 20 a
+  second); players ping every 10 s instead, and the host counts a player quiet for 35 s as
+  gone. The host sends the room at least every 8 s, and players give up on a host they
+  haven't heard from for 25 s. A page with no room after 8 s says there's no game with that
+  code. Incoming messages are checked (`readToHost`, `readRoom`), since anyone can send to a
+  public channel. A player's answer the room doesn't show after 3 s is sent again; the rules
+  make that harmless.
+- **The decks:** a new one made in the lobby (`components/live/DeckPicker.tsx`, with the
+  home page's notes sheet and Make card, through `lib/guide-request.ts` and `/api/generate`,
+  so it counts toward the host's daily limit and lands in their History), or one from My
+  Sets or History (read with the user's session, so RLS decides), or the set whose page said
+  *Play live with friends* (`/play?set=<id>`). Players see where it came from: *a new deck,
+  nobody has seen the cards, the host included*, or *from the host's saved decks: the host
+  may know the answers*. The host's own screen draws from the same `RoomView` as the
+  players', so it shows no more of a new deck than theirs do.
+- **In the browser:** `components/live/useHostGame.ts` runs the game, keeps it in the tab's
+  sessionStorage (`lib/live-session.ts`), so reloading the host's page doesn't end it, and
+  closes the room for everyone on *Close the room*. `usePlayerGame.ts` keeps a player's id
+  and nickname for the tab, so a reload rejoins with the same score and keeps any
+  already-answered question locked. `LiveScreen.tsx` is the
+  same screen for both, with the host's controls in slots.
+- **Nothing is saved:** no attempts, no History scores, nothing for a teacher's grade book.
+  Only a deck made in the lobby is kept, in History, like any other guide.
+
 ## 3. Data model
 
 | Table | Columns | Notes |
 |---|---|---|
-| `flashcard_sets` | `id`, `user_id` → `auth.users`, `title`, `source_filename`, `study_type`, `created_at` | `user_id` is null for legacy sets made before sign-in was required |
-| `flashcards` | `id`, `set_id` → `flashcard_sets` (cascade), `question`, `answer`, `options` (jsonb: 4 choices for multiple choice, `["True","False"]` for true or false, null for flashcards and identification; in a mixed quiz this is what tells the parts apart), `explanation` (1–300 chars, true or false only, #68), `source_excerpt` and `source_location` (the quote a card was made from and its page or line, #21), `position` | Indexed on `set_id`. Ids stay the same when a card is edited (#55); a card's quote is cleared when its question or answer changes |
+| `flashcard_sets` | `id`, `user_id` → `auth.users` (not null, #131), `title`, `source_filename`, `study_type`, `created_at` | Every set has an owner (#131); the 28 legacy sets with no owner were removed on 2026-11-30 |
+| `flashcards` | `id`, `set_id` → `flashcard_sets` (cascade), `question`, `answer`, `options` (jsonb: 4 choices for multiple choice, `["True","False"]` for true or false, null for flashcards and identification; in a mixed quiz this is what tells the parts apart), `explanation` (1–300 chars, true or false only, #68), `source_excerpt` and `source_location` (the quote a card was made from and its page or line, #21; since `20261121000310`, only written: a trigger keeps them in `private.card_source_quotes`, #116), `position` | Indexed on `set_id`. Ids stay the same when a card is edited (#55); a card's quote is cleared when its question or answer changes |
+| `private.card_source_quotes` | `card_id` → `flashcards` (cascade, deferred), `excerpt`, `location` | The cards' quotes, once `20261121000310` is applied (#116). No grants: only `study_set_source()` reads them, and a trigger on `flashcards` writes them |
 | `profiles` | `id` → `auth.users` (cascade), `display_name`, `role`, `role_chosen_at`, `created_at` | `role_chosen_at` is for the sign-up role choice (#52) |
 | `classes` | `id`, `teacher_id` → `auth.users` (cascade), `name` (1–80 chars), `join_code` (unique), `created_at` | Indexed on `teacher_id` |
 | `class_members` | `class_id` → `classes` (cascade), `student_id` → `auth.users` (cascade), `joined_at` | Primary key (`class_id`, `student_id`); indexed on `student_id` |
+| `class_files` | `id`, `class_id` → `classes` (cascade), `name` (1–200 chars, a supported file type), `content_base64`, `size_bytes` (generated, 1 byte to 4 MB), `created_at` | Files a teacher posts to a class (#112). The class's teacher posts and removes them; its members and the teacher read them. Up to 50 MB a teacher and 100 MB in all (`private.class_file_room()`). Indexed on (`class_id`, `created_at`, `id`) |
 | `class_join_failures` | `id`, `user_id` → `auth.users` (cascade), `attempted_at` | Wrong join codes for the rate limit; indexed on (`user_id`, `attempted_at`); old rows are deleted as new ones arrive |
-| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `due_at` (nullable), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
-| `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
+| `assignments` | `id`, `class_id` → `classes` (cascade), `set_id` → `flashcard_sets` (cascade), `category` (`assignment`, `quiz` or `material`, default `assignment`, #115), `due_at` (nullable; always null for a material), `allow_source_material` (default false: whether the class's students see the set's file and quotes, #116), `allow_back` (defaults to `true` and controls whether students may go back during an assignment or quiz, #102), `created_at` | Unique (`class_id`, `set_id`); indexed on `set_id` |
+| `generation_logs` | `id`, `user_id` → `auth.users` (set null), `role`, `ip_hash` (signed out only), `model`, `study_type`, `duration_ms`, `success` (null while running), `error_kind` (incl. `limit`, `cancelled`), `requests` (jsonb), `created_at` | One row per `/api/generate` request (#62, #63, #188). Indexed on `created_at`, (`user_id`, `created_at`) and (`ip_hash`, `created_at`) |
 | `guide_history` | `id`, `user_id` → `auth.users` (cascade), `title`, `study_type`, `source_filename`, `source_credit` (jsonb `{ name, url }` for a web page or Wikipedia article), `items` (jsonb: the cards as generated, quotes included), `item_count` (generated from `items`), `set_id` → `flashcard_sets` (set null), `created_at` | History: one row per guide a signed-in user generated. `items` must be a non-empty array. Indexed on (`user_id`, `created_at`) and `set_id` |
-| `app_settings` | `key` (primary key), `value` (jsonb), `updated_at`, `updated_by` → `auth.users` (set null) | App-wide settings changed by admins; today just `generation_limits` (#63) |
+| `guide_source_files` | `id`, `user_id` → `auth.users` (cascade), `history_id` → `guide_history` (set null, unique), `set_id` → `flashcard_sets` (set null, unique), `name`, `kind` (`pdf`, `pdf-text`, `docx`, `pptx`, `txt`, `jpeg`, `png`, `webp`), `content_base64` (up to 4 MB of file), `size_bytes` (generated) | The file a guide was made from (#111): one row for its History entry and the set it was saved as, deleted when neither is left. Owners read their own; only the server adds them. Up to 25 MB a user and 150 MB in all (`private.source_file_room()`). Indexed on `user_id` |
+| `app_settings` | `key` (primary key), `value` (jsonb), `updated_at`, `updated_by` → `auth.users` (set null) | App-wide settings: admin `generation_limits` (#63, #133) and operator-configured per-model `provider_request_limits` (#188) |
 | `audit_log` | `id`, `actor_id` → `auth.users` (set null), `action` (`role_change` \| `set_delete`), `target_id`, `details` (jsonb), `created_at` | Admin actions (#60). `target_id` has no foreign key, so entries survive the target being deleted. Indexed on `created_at` |
 | `attempts` | `id` (made by the browser), `user_id` → `auth.users` (cascade), `set_id` → `flashcard_sets` (cascade), `assignment_id` → `assignments` (set null), `study_type`, `mode` (null, or `type` / `match` for flashcards, #66, #67), `score`, `total`, `answers` (jsonb), `completed_at` | One row per finished study session (#57). `total > 0` and `0 ≤ score ≤ total`. Indexed on (`user_id`, `set_id`, `completed_at`) and on `assignment_id` |
+| `private.generation_runs` | `id`, `user_id`, `ip_hash`, `status` (`ready` \| `running` \| `cancelled` \| `finished`), `log_id`, `history_id`, `expires_at` | Serializes generation cancellation, dispatch claims, and History publication via `advance_generation_run` (#188). No browser grants |
+| `private.provider_attempts` | `id`, `quota_day`, `model`, `slot`, `log_id` | Per-model, per-Pacific-day provider attempt slots (`unique (quota_day, model, slot)`) (#188). No browser grants |
+| `private.provider_cutover_holds` | `quota_day` | Main-model-only cutover hold for overlapping migration-day usage (#188). No browser grants |
+| `private.admin_activity_inbox` | `id`, `actor_id` → `auth.users` (cascade), `recipient_id` → `profiles` (cascade), `action`, `occurred_at`, `read_at` | In-app admin activity alerts (#182), capped at 100 per admin. No browser grants; read/updated via service-role RPCs |
+| `private.teacher_activity_inbox` | `id`, `teacher_id` → `profiles` (cascade), `class_id`, `student_id` → `class_members` (cascade), `assignment_id` → `assignments` (cascade), `action`, `occurred_at`, `read_at` | In-app teacher alerts for class joins and completed assignments/quizzes (#183), capped at 100 per teacher. No browser grants |
+| `private.admin_activity_email_queue` | `id`, `actor_id` → `auth.users` (cascade), `recipient_id` → `profiles` (cascade), `recipient_email_hash`, `action`, `occurred_at`, `first_attempt_at`, `available_at`, `lease`, `status`, `teacher_notification_id` → `private.teacher_activity_inbox` (cascade) | Queued Resend deliveries for admin registration alerts (#182) and teacher class-activity alerts (#183); pruned after 7 days |
+| `private.admin_activity_email_settings` | `singleton` (primary key), `enabled`, `teacher_email_enabled` | Server/DB switches for queuing and claiming admin (#182) and teacher (#183) notification emails (both default `false`) |
 
 ## 4. Security model
+
+**Browser response headers (#130).** `next.config.ts` applies these to every route.
+`frame-ancestors 'none'` and `X-Frame-Options: DENY` prevent pages from being embedded in frames.
+`X-Content-Type-Options: nosniff` makes browsers respect declared content types.
+`Referrer-Policy: strict-origin-when-cross-origin` sends only the origin on cross-origin HTTPS requests
+and omits the referrer when going from HTTPS to HTTP. `Permissions-Policy` disables camera, microphone
+and geolocation access. Photo uploads use the file picker.
 
 **Web links (#74)** make the server fetch an address a user typed, so
 `lib/web-page.ts` guards against server-side request forgery:
@@ -1147,8 +1484,7 @@ The plan for teacher and admin features is tracked in #50.
 
 | Table | Who | Can |
 |---|---|---|
-| `flashcard_sets` | Owner | Read, rename, delete their own sets. Renaming is the only change they can make: signed-in users may update the `title` column only (PR #84) |
-| `flashcard_sets` | Anyone | Read legacy sets with no owner |
+| `flashcard_sets` | Owner | Read, rename, delete their own sets. Renaming is the only change they can make: signed-in users may update the `title` column only (PR #84); ownerless legacy sets were removed and `user_id` is `NOT NULL` (#131) |
 | `flashcard_sets` | Students in a class | Read a set while it's assigned to a class they're in (#56) |
 | `flashcard_sets` | Admins | Read every set, and so its cards (#61); no extra write rights |
 | `flashcard_sets` | Anyone | **Insert: nobody** (saves go through `/api/save-set`); browsers have no insert grant either (PR #84) |
@@ -1160,7 +1496,8 @@ The plan for teacher and admin features is tracked in #50.
 | `assignments` | Teacher / members | The class's teacher and its members read its assignments; no direct writes |
 | `audit_log` | Nobody | Server-only: no grants or policies for anon or signed-in users (#60) |
 | `generation_logs` | Nobody | Server-only, like `audit_log` (#62) |
-| `app_settings` | Nobody | Server-only; admins change limits through `PUT /api/admin/limits` (#63) |
+| `app_settings` | Nobody | Server-only; admins change guide limits through `PUT /api/admin/limits` (#63) and operators configure `provider_request_limits` via SQL (#188) |
+| `private.generation_runs`, `private.provider_attempts`, `private.provider_cutover_holds` | Nobody | Server-only: no grants or policies for anon or signed-in users; accessed via service-role RPCs (#188) |
 | `guide_history` | Owner | Read and remove their own entries; no direct inserts or updates (the server adds them and marks them saved) |
 | `attempts` | Student / teacher | A student reads their own attempts; the class's teacher reads attempts made from their class's assignments while the student is in the class (never private study); no direct writes (#57) |
 
@@ -1183,19 +1520,62 @@ the `title` column only (anon has no update or delete).
 `supabase/tests/*.sql` re-checks these rules by simulating users inside a rolled-back
 transaction. Run them after every database change.
 
+**Live games (#26) trust the players' browsers**, since nothing about them is stored or
+counts toward a score. Their channels are public, so anyone who knows a room's code can
+listen to it, and messages aren't signed, so a player who knows how could answer as someone
+else. The host's browser holds the deck's answers (an honour system, also for a new deck).
+Incoming messages are checked for shape and size, and the server's daily limits still apply
+to making a deck.
+
+## Error reporting (#136)
+
+- The browser captures uncaught errors and rejected promises in
+  `instrumentation-client.ts`. The app error boundary also reports client render
+  failures. A report includes only a fixed event kind, a broad app area, and a
+  built-in error type. The browser sends it to FlashForge without credentials
+  or a referrer. It never connects to Sentry directly.
+- `instrumentation.ts` observes uncaught Next.js server failures. The shared API
+  error helper and routes with their own generation or account error messages also
+  report handled server failures.
+  Expected errors such as invalid inputs, auth failures, and daily usage limits
+  are excluded.
+- `/api/error-reports` accepts small, same-origin browser reports and validates
+  all three fields before forwarding. Each page load deduplicates its reports.
+  The relay limits submissions per server instance without storing user IDs or IP
+  addresses. Sentry receives reports from the server with the event time and, when
+  available, the Git revision. Reports contain no raw messages, stacks, account
+  details, cookies, URLs, study text, or request data.
+- Set the Sentry Cloud `SENTRY_DSN` in Vercel to enable server reporting. Set
+  `NEXT_PUBLIC_ERROR_REPORTING_ENABLED=true` in the same environment and redeploy
+  to enable browser reporting. Configure a Sentry issue alert for the maintainers.
+  In a separate preview project, trigger synthetic browser and server errors.
+  Verify that both reach Sentry with only the expected fields and that the issue
+  alert reaches the maintainers before enabling production.
+
 ## 5. Testing
 
-- `npm test`: Vitest.
+- `npm test`: Vitest 5 (Node 22.12 or newer). `vitest.config.ts` sets React's automatic
+  JSX runtime with Vite's `oxc` option, since Vite 8 compiles TypeScript and JSX with Oxc
+  instead of esbuild.
   - Unit and route tests for roles, `/api/profile/role`, the class, assignment,
     attempt and class-results APIs, using `test-utils/fake-supabase.ts`. That's an
     in-memory client with unique keys (23505) and cascading deletes.
   - Component tests for `RoleChooser`, `StudyViewer` (the flashcard desk: piles, ← / →,
     the Missed it pile dealt again, Type and Match; and the quiz desk: answer slips, the
-    Right / Wrong piles, the Wrong pile again, part cards and focus), `CardEditor`,
+    Right / Wrong piles, the Wrong pile again, part cards and focus), `MatchBoard` (pairing,
+    the five pair colours, same-answer grading, focus after Submit Answers), `CardEditor`,
     `AssignPanel`, the desk's card box and library card (the tabs each role gets, signing
-    in and out), `PageTurn` (the sheet, and the rise after Back and Forward), `PaperCard`, the desk layout at four widths, the
+    in and out), `NotificationBell` (#110: the list, read and unread, new posts), `PageTurn` (the sheet, and the rise after Back and Forward), `PaperCard`, the desk layout at four widths, the
     set page, My Sets (its decks, best scores, delete), the History pages (saving from a deck too), the User Guide, saving a guide made while signed out across the Google sign-in (`app/upload-sign-in-save.test.tsx`, #89) and the teacher and student pages, in jsdom with React Testing Library.
     Component tests start with `// @vitest-environment jsdom`.
+- Live games (#26): `lib/live-game.test.ts` (the rules: points, one pick, typed guesses,
+  late answers, ties, joining, leaving, the full room, ending early), `lib/live-room.test.ts`
+  (message checks, the Realtime wrapper with a stand-in channel, the REST sends, the
+  in-memory room) and `components/live/live-games.test.tsx`: whole games in jsdom, a host
+  and two players through the in-memory room with the clock under the test's control (each
+  kind of question, a new deck made in the lobby whose cards the host never sees, a deck
+  from My Sets, the host only watching, a late player, closing the room, no game with that
+  code). `lib/guide-request.test.ts` covers the deck request.
 - `supabase/tests/*-rls-check.sql`: database security checks for sets, profiles and
   classes. Each prints expected vs. actual (10, 10 and 21 cases).
 - `supabase/tests/assignments-rls-check.sql` (16 cases): an assigned student can open the
@@ -1218,6 +1598,10 @@ transaction. Run them after every database change.
 - `supabase/tests/admin-users-check.sql` (16 cases): browsers can't read `audit_log` or call
   the admin functions; a role change is logged; a non-admin is refused; the last admin
   can't step down (also after two admins demote each other in turn).
+- The assignments, generation-limits, generation-logs and admin-users checks make their
+  own accounts (sign-ups inside the transaction, rolled back with it) and set the roles
+  they need, so which live accounts are admins, and those accounts' rows, don't change
+  their results.
 - `supabase/tests/attempts-rls-check.sql` (22 cases): students read only their own
   attempts and can't write any; a teacher sees attempts from their class's assignment but
   not private study, and stops seeing them when the student leaves or the set is
@@ -1241,6 +1625,14 @@ transaction. Run them after every database change.
   attempt can't have a flashcard mode; explanations must be 1–300 characters; and
   `replace_set_cards()` keeps, changes and clears explanations and is still
   service-role only.
+- `supabase/tests/admin-activity-email-check.sql` (#182): demotes existing live admins inside
+  the rolled-back transaction, checks that all recorded events land in the admin bell (capped
+  at 100, per-admin read state) while only new user registrations queue admin emails, verifies
+  lease claims, retries, email-change invalidation, account-ID search, and account deletion
+  cleanup.
+- `supabase/tests/teacher-activity-notifications-check.sql` (#183): verifies class-join and
+  graded-attempt alerts in the teacher inbox and email queue, excludes private practice and
+  other teachers, removes alerts when a student leaves a class, and checks role/RPC privileges.
 - Every check file clears the simulated sign-in (`request.jwt.claims`) before acting as
   `anon`; otherwise `auth.uid()` would still be the previous user.
 - AI changes were checked with mocked `fetch` (retries, fallbacks, validation) and a few
@@ -1250,15 +1642,32 @@ transaction. Run them after every database change.
 
 ## Known limitations
 
+- **Forward-only assessments (#102)** are enforced by the study page in the browser.
+  Students can open the plain set link (`/sets/<id>` without `?assignment=`) to
+  practice with **Previous** available. They can also select **Exit** before
+  finishing and reopen the assignment or quiz from the start. Enforcing
+  forward-only navigation across sessions would require the server to track each
+  student's place in the assessment.
+
 - **Free-tier AI quota:** about 20 requests a day on `gemini-3.5-flash`, shared by
   everyone. The backups help, but a paid tier is being discussed in #45.
+- **Live games (#26) end when the host's page closes** (players see *We lost the host*
+  after 25 s), and they're an honour system: the host's browser has the answers, and
+  messages aren't signed. Realtime's free plan allows about 100 messages a second per
+  project, counted for every browser they reach, so several full rooms at once could get
+  the project's connections dropped for a moment (supabase-js reconnects on its own). A
+  deck made in the lobby uses the AI quota like any other. The game runs on the host's
+  page, which browsers slow down in a background tab and phones pause, so a host who
+  switches away holds up the game: players see *We lost the host* after 25 s, and the
+  game picks up when the host comes back.
+- **The notification bell (#110) isn't live:** it checks for teacher posts when a page
+  opens, when it's opened and when the window gets focus, since the database doesn't send
+  changes over Realtime yet (that needs a migration). What's been read is kept per device.
 - **The daily limits (#63) count signed-out visitors per IP**, so someone switching
   networks or using many IPs gets more, and so does someone with many Google accounts.
   Failed guides that asked the AI have their own cap (#41). `/admin/usage`
   shows how close today is to the quota. Logging started on 2026-10-23, so there's no
   usage history before that.
-- **Legacy sets with no owner (28 of them) are publicly readable**, and nobody can edit
-  their cards.
 - **Text extraction:** a long document is sampled down to 30,000 characters, so the AI
   only sees part of it (#38); PDFs are read in the browser and only their text is sent
   (#44), so they can be up to 100 MB and 2,000 pages, but a scanned PDF over 4 MB can't be
@@ -1287,13 +1696,17 @@ transaction. Run them after every database change.
 - **The join-code guessing limit is per account** (10 wrong codes per 15 minutes).
   Someone with many Google accounts could guess faster. With about 887 million possible
   codes, that's still impractical, and #63 will add wider rate limits.
-- **Open dependency advisories** (`npm audit`, 2026-10-20):
-  - **`next` 16.3.3** (used by the live site) has published advisories. They include a
-    critical remote-code-execution bug in `next/og` and a high-severity SSRF in image
-    optimization. FlashForge doesn't use `next/og`, `next/image` or an `images`
-    config, so it's likely not exploitable, but the fix is to upgrade to **16.3.8**
-    (along with `eslint-config-next`). This hasn't been done yet.
-  - **Dev tools only:** `vitest` 3.2.7 still pulls in `tinypool` and `@vitest/mocker`
-    advisories, and `eslint-config-next` pulls in `fast-glob`, `micromatch` and
-    `braces` advisories. These only matter if someone controls our test or lint config,
-    and fixing them needs major-version upgrades.
+- **Open dependency advisories** (`npm audit`, 2026-11-30):
+  - **`next` and `eslint-config-next` are on 16.5.1** (#127, #194), which resolves all 17
+    published `next` advisories from 16.3.3 (`npm audit` now reports nothing for `next`)
+    and handles Chrome's hidden-document `ViewTransition` skip reason without reporting a
+    recoverable error.
+  - **Dependabot alerts and security updates are on (#135).** New advisories show up in
+    the repository's Security tab, and Dependabot opens a pull request into `dev` when
+    there's a fix. Its first ones patched `brace-expansion`, `minimatch` and
+    `source-map-js` (#166, #167, #171) and moved `vitest` from 3.2.7 to 5.1.2 (#169),
+    which drops `tinypool`. vitest 5 needs `@types/node` 22 or newer, so that moved from
+    20.19.43 to 22.20.7.
+  - **What's left:** `npm audit --omit=dev` reports nothing. With dev tools it reports
+    one high advisory in `zod` 4.5.2, which `eslint-config-next` pulls in through
+    `eslint-plugin-react-hooks`; it only runs during lint.

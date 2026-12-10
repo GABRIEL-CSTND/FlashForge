@@ -1,41 +1,42 @@
-// Daily generation limits per role (#63), shared by server and client. Stored
+// Per-person (#63) and overall (#133) limits, shared by server and client. Stored
 // in app_settings ('generation_limits'); null means no limit. Counted per
 // quota day (Pacific time, when the free Gemini quota resets).
 
-export const LIMIT_ROLES = ['anonymous', 'student', 'teacher', 'admin'] as const;
-export type LimitRole = (typeof LIMIT_ROLES)[number];
-export type GenerationLimits = Record<LimitRole, number | null>;
+const LIMIT_ROLES = ['anonymous', 'student', 'teacher', 'admin'] as const;
+export const LIMIT_KEYS = ['overall', ...LIMIT_ROLES] as const;
+export type LimitKey = (typeof LIMIT_KEYS)[number];
+export type GenerationLimits = Record<(typeof LIMIT_ROLES)[number], number | null> & { overall?: number | null };
 
 export const MAX_DAILY_LIMIT = 1000;
 
-export const LIMIT_LABELS: Record<LimitRole, string> = {
+export const LIMIT_LABELS: Record<LimitKey, string> = {
+  overall: 'Everyone combined',
   anonymous: 'Signed out',
   student: 'Students',
   teacher: 'Teachers',
   admin: 'Admins',
 };
 
-// The same rules as public.admin_set_generation_limits(): exactly these four
-// roles, each null or a whole number from 0 to MAX_DAILY_LIMIT.
+// The same rules as public.admin_set_generation_limits(). Older settings and
+// clients may omit the shared cap.
 export function parseGenerationLimits(raw: unknown): GenerationLimits | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const keys = Object.keys(raw);
-  if (keys.length !== LIMIT_ROLES.length || !LIMIT_ROLES.every((r) => keys.includes(r))) return null;
+  if (Object.keys(raw).some((key) => !LIMIT_KEYS.some((allowed) => allowed === key))) return null;
   const limits = {} as GenerationLimits;
-  for (const role of LIMIT_ROLES) {
-    const value = (raw as Record<string, unknown>)[role];
-    if (value === null) limits[role] = null;
-    else if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_DAILY_LIMIT) limits[role] = value;
+  for (const key of LIMIT_KEYS) {
+    if (key === 'overall' && !Object.hasOwn(raw, key)) continue;
+    const value = (raw as Record<string, unknown>)[key];
+    if (value === null) limits[key] = null;
+    else if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_DAILY_LIMIT) limits[key] = value;
     else return null;
   }
   return limits;
 }
 
-// Why public.start_generation() refused: the caller made their guides for the
-// day, or as many of their guides failed after asking the AI (#41).
-export type LimitReason = 'guides' | 'failures';
+export type LimitReason = 'guides' | 'failures' | 'overall';
 
 export function limitMessage(limit: number, reason: LimitReason = 'guides'): string {
+  if (reason === 'overall') return 'FlashForge has reached its shared daily limit for AI study guides.';
   if (reason === 'failures') {
     return "Too many of your study guides couldn't be made today, so new ones are paused to save the AI's daily quota.";
   }
@@ -49,4 +50,10 @@ export function generateErrorText(status: number, body: { error?: unknown; reset
   if (status !== 429 || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return message;
   const when = new Date(body.resetsAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   return `${message} You can make more after ${when}.`;
+}
+
+export class ProviderBudgetReached extends Error {
+  constructor(readonly limit: number, readonly resetsAt: string) {
+    super('FlashForge has reached its daily AI request limits. Please try again after they reset.');
+  }
 }

@@ -52,15 +52,16 @@ interface ArticlePage {
   fullurl?: string;
 }
 
-async function ask<T>(params: Record<string, string>): Promise<{ query?: { pages?: T[] } }> {
+async function ask<T>(params: Record<string, string>, signal?: AbortSignal): Promise<{ query?: { pages?: T[] } }> {
   const url = `${API}?${new URLSearchParams({ ...params, format: 'json', formatversion: '2' })}`;
   let res: Response;
   try {
     res = await fetch(url, {
       headers: { 'user-agent': USER_AGENT, 'api-user-agent': USER_AGENT },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (err) {
+    signal?.throwIfAborted();
     throw new TopicError(`Wikipedia unreachable: ${err instanceof Error ? err.message : String(err)}`, UNREACHABLE);
   }
   if (!res.ok) throw new TopicError(`Wikipedia answered ${res.status}`, UNREACHABLE);
@@ -77,7 +78,7 @@ export function articleBody(extract: string): string {
     .trim();
 }
 
-export async function findTopic(topic: string): Promise<TopicArticle> {
+export async function findTopic(topic: string, signal?: AbortSignal): Promise<TopicArticle> {
   // The top three search results, in search order, marked if they're
   // disambiguation pages.
   const search = await ask<SearchPage>({
@@ -88,7 +89,7 @@ export async function findTopic(topic: string): Promise<TopicArticle> {
     gsrprop: '',
     prop: 'pageprops',
     ppprop: 'disambiguation',
-  });
+  }, signal);
   const pages = [...(search.query?.pages ?? [])].sort((a, b) => a.index - b.index);
   if (pages.length === 0) {
     throw new TopicError('no results', `We couldn't find “${topic}” on Wikipedia. Check the spelling or try other words, or paste your notes.`);
@@ -106,7 +107,7 @@ export async function findTopic(topic: string): Promise<TopicArticle> {
     inprop: 'url',
     redirects: '1',
     titles: page.title,
-  });
+  }, signal);
   const article = found.query?.pages?.[0];
   const text = articleBody(article?.extract ?? '');
   if (!article?.fullurl || text.length < MIN_ARTICLE_CHARS) {

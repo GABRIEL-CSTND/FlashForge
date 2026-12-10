@@ -88,6 +88,8 @@ export default function PrivacyPage() {
             <h3 className="font-medium text-sm text-ink">Guide History</h3>
             <p className="text-xs text-muted leading-relaxed">
               Study guides generated while signed in are kept in your private <strong>History</strong> log, allowing you to review past materials or save them to your library later.
+              If you use a file, we keep a private copy with the guide, and the deck you save from it uses the same copy. For a PDF over about 4 MB, we keep the text read from it instead.
+              We keep up to 25 MB of your files: when a new one doesn&apos;t fit, the files of your oldest unsaved guides are removed to make room.
             </p>
           </div>
 
@@ -101,7 +103,7 @@ export default function PrivacyPage() {
           <div className="paper rounded-lg p-4 space-y-1.5 border border-ink/10">
             <h3 className="font-medium text-sm text-ink">Classes & Memberships</h3>
             <p className="text-xs text-muted leading-relaxed">
-              For teachers, we store the classes you create, rosters, and assigned decks. For students, we store the classes you join using teacher join codes.
+              For teachers, we store the classes you create, rosters, and assigned decks. For students, we store the classes you join using teacher join codes. Files a teacher posts to a class are kept with it (up to 50 MB for all of a teacher&apos;s classes): its students can download them, and they&apos;re deleted with the class.
             </p>
           </div>
 
@@ -122,15 +124,39 @@ export default function PrivacyPage() {
         <div className="space-y-3 text-sm text-muted leading-relaxed">
           <p>
             <strong className="text-ink">Your Decks & History:</strong> Other students and teachers can&apos;t see the decks in your My Sets or your History. A deck a teacher assigns to a class can be studied by the students in that class.
+            Source files and excerpts are private by default. A teacher can share a saved set&apos;s source material with students in that class.
           </p>
           <p>
-            <strong className="text-ink">Class Assignments:</strong> When you join a class, the teacher of that class can see your name, email, and your scores on sets assigned specifically to that class (in their Grade Book). Teachers <em>cannot</em> view your private, unassigned sets or unrelated history.
+            <strong className="text-ink">Class Assignments:</strong> When you join a class, the teacher of that class can see your name, email, and your scores on that class&apos;s assignments and quizzes (in their Grade Book). Practicing its learning materials isn&apos;t scored for the teacher. Teachers <em>cannot</em> view your private, unassigned sets or unrelated history.
+          </p>
+          <p>
+            <strong className="text-ink">Class emails.</strong> When class email notifications are enabled, FlashForge uses Resend to notify enrolled students at their verified email address. The email contains the kind of post and a link to My Classes. Study materials and file contents stay in FlashForge.
+          </p>
+          <p>
+            <strong className="text-ink">Teacher activity notifications.</strong> Teachers can see when students join their class or complete its assignments and quizzes. When teacher email alerts are enabled, FlashForge uses Resend to send the event type, time, and a link to the class to the teacher&apos;s verified address.
           </p>
           <p>
             <strong className="text-ink">Administrators:</strong> Admins can see every account&apos;s email, name and role, and change roles. They can open or delete any saved deck, and they see its owner&apos;s email. They can also see how many study guides each person has made with the AI. They can&apos;t see your History.
           </p>
           <p>
+            <strong className="text-ink">Admin activity notifications.</strong> FlashForge notifies administrators in the app about new registrations, every sign-in, and recorded account, study, and class activity. When admin email alerts are enabled, FlashForge also uses Resend to email verified administrators when a new user registers. Alerts include the event type, time, and account ID when available. Study content and class files stay in FlashForge.
+          </p>
+          <p>
             <strong className="text-ink">Google&apos;s Gemini AI:</strong> What you put on the notes sheet (a file&apos;s text, a photo, your notes, or the page a link or topic leads to) is sent to Google&apos;s Gemini API to write your cards. FlashForge uses the API&apos;s free tier, and under Google&apos;s terms for it, Google may use what&apos;s sent, and the cards it writes, to improve its products, and people at Google may read them. So don&apos;t put anything private or sensitive on the sheet.
+          </p>
+          <p>
+            <strong className="text-ink">Live Games:</strong> In a{' '}
+            <Link href="/play" className="text-brass-ink hover:underline">
+              Play live
+            </Link>{' '}
+            game, everyone in the room sees your nickname and your points. The game travels through Supabase&apos;s live messaging and isn&apos;t saved: no
+            scores, no nicknames, and nothing in a teacher&apos;s grade book. A deck made for a game is made like any other: what&apos;s on the sheet goes to
+            Gemini, and when you&apos;re signed in, the deck is kept in your History.
+          </p>
+          <p>
+            <strong className="text-ink">Error Reports.</strong> When error reporting is enabled, FlashForge sends Sentry the type of error,
+            the part of the app where it happened, and the time and app version when available. Reports exclude account details,
+            email addresses, study materials, and the contents of requests.
           </p>
           <p>
             <strong className="text-ink">No Ads or Tracking:</strong> FlashForge doesn&apos;t sell your data, show ads, or track you across other sites.
@@ -215,7 +241,7 @@ export default function PrivacyPage() {
         ) : (
           <div className="paper rounded-lg p-5 border border-ink/10 space-y-3">
             <p className="text-sm text-muted leading-relaxed">
-              You are signed out. For guests, FlashForge keeps no account, decks, or History, only the AI use log described above. If you have an account and want to delete it and its data, sign in.
+              You are signed out. For guests, FlashForge keeps no account, decks, or History. The AI use log and error reports described above still apply. If you have an account and want to delete it and its data, sign in.
             </p>
             <button
               type="button"

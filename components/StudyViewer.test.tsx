@@ -1,7 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import StudyViewer, { type StudyResult } from '@/components/StudyViewer';
+import FlashcardDesk from '@/components/study/FlashcardDesk';
+import QuizDesk from '@/components/study/QuizDesk';
 
 afterEach(() => {
   cleanup();
@@ -31,9 +33,11 @@ const flip = () => fireEvent.click(screen.getByRole('button', { name: /^Flip (th
 const piles = () => screen.getByRole('group', { name: 'Did you know it?' });
 const sortTo = (name: 'Got it' | 'Missed it') => fireEvent.click(within(piles()).getByRole('button', { name }));
 const pressKey = (button: string, key: 'ArrowLeft' | 'ArrowRight') => fireEvent.keyDown(screen.getByRole('button', { name: button }), { key });
-// Match: clue and term slips, found by their words.
-const clue = (text: string) => within(screen.getByRole('list', { name: 'Clues' })).getByRole('button', { name: new RegExp(`^${text}`) });
-const term = (text: string) => within(screen.getByRole('list', { name: 'Terms' })).getByRole('button', { name: text });
+// Match: clue and term slips, found by their words (a paired slip's name goes on
+// to say what it is paired with).
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const clue = (text: string) => within(screen.getByRole('list', { name: 'Clues' })).getByRole('button', { name: new RegExp(`^${escape(text)}`) });
+const term = (text: string) => within(screen.getByRole('list', { name: 'Terms' })).getByRole('button', { name: new RegExp(`^${escape(text)}(\\.|$)`) });
 const pair = (clueText: string, termText: string) => {
   fireEvent.click(clue(clueText));
   fireEvent.click(term(termText));
@@ -100,6 +104,84 @@ describe('multiple choice', () => {
 
 describe('quizzes on the desk', () => {
   const slips = () => within(screen.getByRole('group', { name: 'Answers' })).getAllByRole('button');
+
+  it('keeps a forward-only quiz moving forward through its score', () => {
+    const onComplete = vi.fn();
+    render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} allowBack={false} onComplete={onComplete} />);
+    click('Network');
+    click('Next question →');
+    expect(screen.getByText('Forward-only ·')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '← Previous' })).toBeNull();
+    click('UDP');
+    click('See your score →');
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ correct: 1, total: 2 }));
+    click('Start over');
+    expect(screen.queryByRole('button', { name: '← Previous' })).toBeNull();
+  });
+
+  it('keeps both picks and their score when going back after seeing a correction', () => {
+    const onComplete = vi.fn();
+    render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} onComplete={onComplete} />);
+    expect((screen.getByRole('button', { name: '← Previous' }) as HTMLButtonElement).disabled).toBe(true);
+    click('Network');
+    click('Next question →');
+    click('UDP');
+    expect(screen.getByRole('status').textContent).toContain('The answer is TCP.');
+
+    click('← Previous');
+    expect(screen.getByText('Reviewing question 1 of 2')).toBeTruthy();
+    expect(screen.getByText('. Right 1, Wrong 0.')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('✓ Correct');
+    expect(slips().every((b) => (b as HTMLButtonElement).disabled)).toBe(true);
+
+    click('Resume quiz →');
+    expect(screen.getByRole('status').textContent).toContain('The answer is TCP.');
+    expect((screen.getByRole('button', { name: 'TCP' }) as HTMLButtonElement).disabled).toBe(true);
+    click('See your score →');
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith({
+      answers: [{ cardId: 'c1', chosen: 'Network' }, { cardId: 'c2', chosen: 'UDP' }],
+      correct: 1,
+      total: 2,
+    });
+  });
+
+  it('reviews answers from the current practice round without reporting again', () => {
+    const onComplete = vi.fn();
+    render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} onComplete={onComplete} />);
+    click('Physical');
+    click('Next question →');
+    click('UDP');
+    click('See your score →');
+    click('Try the wrong ones again');
+    click('Network');
+    click('Next question →');
+    click('← Previous');
+    expect(screen.getByRole('status').textContent).toBe('✓ Correct');
+    click('Resume quiz →');
+    click('TCP');
+    click('See your score →');
+    expect(screen.getByText('2 / 2')).toBeTruthy();
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
+
+  it('resumes the last question on a double-click without submitting the quiz', () => {
+    const onComplete = vi.fn();
+    render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} onComplete={onComplete} />);
+    click('Network');
+    click('Next question →');
+    click('UDP');
+    click('← Previous');
+
+    const resume = screen.getByRole('button', { name: 'Resume quiz →' });
+    fireEvent.click(resume, { detail: 1 });
+    fireEvent.click(screen.getByRole('button', { name: 'See your score →' }), { detail: 2 });
+    expect(screen.getByText('Question 2 of 2')).toBeTruthy();
+    expect(onComplete).not.toHaveBeenCalled();
+
+    click('See your score →');
+    expect(screen.getByText('1 / 2')).toBeTruthy();
+    expect(onComplete).toHaveBeenCalledOnce();
+  });
 
   it('lays the answers out as lettered slips, and shows the verdict once one is picked', () => {
     render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} />);
@@ -289,6 +371,80 @@ describe('type the answer (#66)', () => {
       .getAllByRole('button')
       .map((b) => [b.textContent, b.getAttribute('aria-pressed')]);
 
+  it('keeps both Flip and Type forward-only and preserves the Missed it keyboard shortcut', () => {
+    const flipDesk = render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} allowBack={false} />);
+    pressKey('Flip the card', 'ArrowLeft');
+    expect(screen.getByText('Card 2 of 3')).toBeTruthy();
+    expect(screen.getByText('. Got it 0, Missed it 1.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '← Previous' })).toBeNull();
+    const typeMode = screen.getByRole('button', { name: 'Type' }) as HTMLButtonElement;
+    expect(typeMode.disabled).toBe(true);
+    fireEvent.click(typeMode);
+    expect(screen.getByText('Card 2 of 3')).toBeTruthy();
+    flipDesk.unmount();
+
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} allowBack={false} />);
+    click('Type');
+    type('Stroma');
+    click('Check');
+    click('Next card →');
+    expect(screen.getByText('Card 2 of 3')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '← Previous' })).toBeNull();
+    expect((screen.getByRole('button', { name: 'Flip' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('reviews flipped cards without marking them again or losing the active side', () => {
+    const onComplete = vi.fn();
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} onComplete={onComplete} />);
+    sortTo('Missed it');
+    sortTo('Got it');
+    flip();
+    click('← Previous');
+    expect(screen.getByText('Reviewing card 2 of 3')).toBeTruthy();
+    click('← Previous');
+    expect(screen.getByText('Reviewing card 1 of 3')).toBeTruthy();
+    pressKey('Flip the card', 'ArrowRight');
+    expect(screen.getByText('. Got it 1, Missed it 1.')).toBeTruthy();
+    flip();
+    expect(screen.getByText('Marked Missed it')).toBeTruthy();
+    click('Next card →');
+    click('Resume studying →');
+    expect(screen.getByRole('button', { name: 'Flip back' })).toBeTruthy();
+    sortTo('Got it');
+    expect(onComplete.mock.calls[0][0].answers).toEqual([
+      { cardId: 'f1', result: 'missed' }, { cardId: 'f2', result: 'got' }, { cardId: 'f3', result: 'got' },
+    ]);
+  });
+
+  it('locks checked typed answers while reviewing and keeps the active draft', () => {
+    const onComplete = vi.fn();
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} onComplete={onComplete} />);
+    click('Type');
+    type('xylem');
+    click('Check');
+    click('Next card →');
+    type('RuBisCO');
+    click('← Previous');
+    expect(screen.getByRole('status').textContent).toContain('The answer is Stroma.');
+    expect(screen.queryByRole('textbox', { name: 'Your answer' })).toBeNull();
+    click('Resume studying →');
+    expect((screen.getByRole('textbox', { name: 'Your answer' }) as HTMLInputElement).value).toBe('RuBisCO');
+    click('Check');
+    click('← Previous');
+    click('Resume studying →');
+    expect(screen.getByRole('status').textContent).toBe('✓ Correct');
+    click('Next card →');
+    type('Chlorophyll');
+    click('Check');
+    click('Finish');
+    expect(onComplete).toHaveBeenCalledExactlyOnceWith({
+      mode: 'type',
+      answers: [{ cardId: 'f1', typed: 'xylem' }, { cardId: 'f2', typed: 'RuBisCO' }, { cardId: 'f3', typed: 'Chlorophyll' }],
+      correct: 2,
+      total: 3,
+    });
+  });
+
   it('lets flashcard sets be flipped, typed or matched, starting with Flip', () => {
     const first = render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
     expect(modes()).toEqual([
@@ -364,8 +520,13 @@ describe('type the answer (#66)', () => {
 });
 
 describe('matching (#67)', () => {
-  it('plays round by round, and reports the first term picked for each clue', () => {
-    vi.useFakeTimers();
+  it('shows previous-card navigation only in the individual card modes', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+    click('Match');
+    expect(screen.queryByRole('button', { name: '← Previous' })).toBeNull();
+  });
+
+  it('plays round by round, checks each round on Submit Answers, and reports the term paired with each clue', () => {
     const results: StudyResult[] = [];
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={SIX} onComplete={(r) => results.push(r)} />);
     click('Match');
@@ -373,20 +534,19 @@ describe('matching (#67)', () => {
     expect(within(screen.getByRole('list', { name: 'Clues' })).getAllByRole('button')).toHaveLength(3);
 
     pair('Fluid inside the chloroplast', 'Stroma');
-    expect((clue('Fluid inside the chloroplast') as HTMLButtonElement).disabled).toBe(true);
-    expect((term('Stroma') as HTMLButtonElement).disabled).toBe(true);
-    // A wrong pick flashes, and that clue counts as missed even once it's matched.
+    // Two clues paired the wrong way round: nothing says so yet (#119).
     pair('Enzyme that fixes CO2', 'Chlorophyll');
-    expect(screen.getByText('Not that one. Try another term.')).toBeTruthy();
-    act(() => vi.advanceTimersByTime(800));
-    pair('Enzyme that fixes CO2', 'RuBisCO');
-    pair('Pigment that absorbs light', 'Chlorophyll');
+    pair('Pigment that absorbs light', 'RuBisCO');
+    expect(screen.queryByText(/Not that one/)).toBeNull();
+    click('Submit Answers');
+    expect(screen.getByText(/You got 1 of 3 right/)).toBeTruthy();
     click('Next round →');
 
     expect(screen.getByText('Round 2 of 2')).toBeTruthy();
     pair('Stage that makes glucose', 'Calvin cycle');
     pair('Gas given off', 'Oxygen');
     pair('Organelle where it happens', 'Chloroplast');
+    click('Submit Answers');
     click('See results →');
 
     expect(results).toEqual([
@@ -395,18 +555,18 @@ describe('matching (#67)', () => {
         answers: [
           { cardId: 'f1', chosen: 'Stroma' },
           { cardId: 'f2', chosen: 'Chlorophyll' },
-          { cardId: 'f3', chosen: 'Chlorophyll' },
+          { cardId: 'f3', chosen: 'RuBisCO' },
           { cardId: 'f4', chosen: 'Calvin cycle' },
           { cardId: 'f5', chosen: 'Oxygen' },
           { cardId: 'f6', chosen: 'Chloroplast' },
         ],
-        correct: 5,
+        correct: 4,
         total: 6,
       },
     ]);
-    expect(screen.getByText('5 / 6')).toBeTruthy();
-    expect(screen.getByText('83% correct')).toBeTruthy();
-    expect(within(piles()).getByRole('button', { name: 'Study the 1 missed card again' })).toBeTruthy();
+    expect(screen.getByText('4 / 6')).toBeTruthy();
+    expect(screen.getByText('67% correct')).toBeTruthy();
+    expect(within(piles()).getByRole('button', { name: 'Study the 2 missed cards again' })).toBeTruthy();
   });
 
   it('takes a term first, then its clue', () => {
@@ -415,8 +575,9 @@ describe('matching (#67)', () => {
     fireEvent.click(term('RuBisCO'));
     expect(term('RuBisCO').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(clue('Enzyme that fixes CO2'));
-    expect((term('RuBisCO') as HTMLButtonElement).disabled).toBe(true);
+    expect(term('RuBisCO').getAttribute('aria-pressed')).toBe('false');
     expect(clue('Enzyme that fixes CO2').textContent).toContain('RuBisCO');
+    expect(clue('Enzyme that fixes CO2').getAttribute('aria-label')).toBe('Enzyme that fixes CO2. Paired with RuBisCO.');
   });
 
   it('never lists the terms in the same order as the clues', () => {
@@ -429,6 +590,138 @@ describe('matching (#67)', () => {
         .getAllByRole('button')
         .map((b) => b.textContent)
     ).toEqual(['RuBisCO', 'Chlorophyll', 'Stroma']);
+  });
+});
+
+describe('matching: pair first, check on submit (#119)', () => {
+  const FIVE = SIX.slice(0, 5);
+  const pairOf = (el: HTMLElement) => el.getAttribute('data-pair');
+  const submitButton = () => screen.getByRole('button', { name: 'Submit Answers' }) as HTMLButtonElement;
+
+  it('gives each pair its own colour, shared by the clue and the term', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FIVE} />);
+    click('Match');
+    expect(within(screen.getByRole('list', { name: 'Clues' })).getAllByRole('button')).toHaveLength(5);
+    expect(pairOf(clue('Fluid inside the chloroplast'))).toBeNull();
+
+    pair('Fluid inside the chloroplast', 'Stroma');
+    pair('Enzyme that fixes CO2', 'Chlorophyll');
+    pair('Pigment that absorbs light', 'RuBisCO');
+    pair('Stage that makes glucose', 'Oxygen');
+    pair('Gas given off', 'Calvin cycle');
+
+    const colours = [
+      ['Fluid inside the chloroplast', 'Stroma'],
+      ['Enzyme that fixes CO2', 'Chlorophyll'],
+      ['Pigment that absorbs light', 'RuBisCO'],
+      ['Stage that makes glucose', 'Oxygen'],
+      ['Gas given off', 'Calvin cycle'],
+    ].map(([c, t]) => {
+      expect(pairOf(clue(c))).toBe(pairOf(term(t)));
+      expect(clue(c).className).toContain('slip-paired');
+      expect(term(t).className).toContain(`pair-${pairOf(clue(c))}`);
+      return pairOf(clue(c));
+    });
+    // Five pairs, five different colours from the palette.
+    expect(new Set(colours).size).toBe(5);
+    expect(colours.every((c) => ['blue', 'purple', 'teal', 'orange', 'pink'].includes(c ?? ''))).toBe(true);
+    // Nothing is marked right or wrong before submitting.
+    expect(document.querySelector('[data-verdict]')).toBeNull();
+    expect(document.querySelector('.slip-wrong, .slip-right')).toBeNull();
+  });
+
+  it('lets a pair be taken apart or moved before submitting', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FIVE} />);
+    click('Match');
+
+    // Moving a term to another clue takes it away from the first.
+    pair('Fluid inside the chloroplast', 'RuBisCO');
+    expect(pairOf(term('RuBisCO'))).toBe(pairOf(clue('Fluid inside the chloroplast')));
+    pair('Enzyme that fixes CO2', 'RuBisCO');
+    expect(pairOf(clue('Fluid inside the chloroplast'))).toBeNull();
+    expect(clue('Fluid inside the chloroplast').textContent).not.toContain('RuBisCO');
+    expect(pairOf(term('RuBisCO'))).toBe(pairOf(clue('Enzyme that fixes CO2')));
+
+    // Giving a paired clue another term frees its old one.
+    pair('Fluid inside the chloroplast', 'Oxygen');
+    fireEvent.click(clue('Fluid inside the chloroplast'));
+    expect(pairOf(term('Oxygen'))).toBeNull();
+    fireEvent.click(term('Stroma'));
+    expect(clue('Fluid inside the chloroplast').textContent).toContain('Stroma');
+    expect(pairOf(term('Stroma'))).toBe(pairOf(clue('Fluid inside the chloroplast')));
+    expect(pairOf(term('Oxygen'))).toBeNull();
+
+    // Picking a paired term, then putting it down, leaves both slips unpaired.
+    fireEvent.click(term('Stroma'));
+    expect(term('Stroma').getAttribute('aria-pressed')).toBe('true');
+    expect(pairOf(clue('Fluid inside the chloroplast'))).toBeNull();
+    fireEvent.click(term('Stroma'));
+    expect(term('Stroma').getAttribute('aria-pressed')).toBe('false');
+    expect(pairOf(term('Stroma'))).toBeNull();
+    expect(screen.getByText('1 of 5 paired. Pick a paired card to change it.')).toBeTruthy();
+  });
+
+  it('keeps Submit Answers off until every clue has a term, then checks them all at once', () => {
+    const onComplete = vi.fn<(r: StudyResult) => void>();
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FIVE} onComplete={onComplete} />);
+    click('Match');
+    expect(submitButton().disabled).toBe(true);
+
+    pair('Fluid inside the chloroplast', 'Stroma');
+    pair('Enzyme that fixes CO2', 'RuBisCO');
+    pair('Pigment that absorbs light', 'Chlorophyll');
+    pair('Stage that makes glucose', 'Oxygen');
+    expect(submitButton().disabled).toBe(true);
+    click('Submit Answers');
+    expect(screen.queryByText(/You got/)).toBeNull();
+    pair('Gas given off', 'Calvin cycle');
+    expect(submitButton().disabled).toBe(false);
+    // Every slip is still on the desk and can still be changed.
+    expect(within(screen.getByRole('list', { name: 'Terms' })).getAllByRole('button').every((b) => !(b as HTMLButtonElement).disabled)).toBe(true);
+    expect(onComplete).not.toHaveBeenCalled();
+
+    click('Submit Answers');
+    expect(screen.getByText(/You got 3 of 5 right/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Submit Answers' })).toBeNull();
+
+    // Right pairs in green with a check.
+    for (const [c, t] of [
+      ['Fluid inside the chloroplast', 'Stroma'],
+      ['Enzyme that fixes CO2', 'RuBisCO'],
+      ['Pigment that absorbs light', 'Chlorophyll'],
+    ]) {
+      expect(clue(c).getAttribute('data-verdict')).toBe('right');
+      expect(clue(c).className).toContain('slip-right');
+      expect(clue(c).getAttribute('aria-label')).toBe(`${c}. Right: you matched ${t}.`);
+    }
+    // Wrong pairs in red pencil, with the right term written in.
+    const stage = clue('Stage that makes glucose');
+    expect(stage.getAttribute('data-verdict')).toBe('wrong');
+    expect(stage.className).toContain('slip-wrong');
+    expect(stage.textContent).toContain('Answer: Calvin cycle');
+    expect(stage.getAttribute('aria-label')).toBe('Stage that makes glucose. Wrong: you matched Oxygen. The answer is Calvin cycle.');
+    expect(clue('Gas given off').textContent).toContain('Answer: Oxygen');
+    expect(term('Oxygen').getAttribute('data-verdict')).toBe('wrong');
+    expect(term('Stroma').getAttribute('data-verdict')).toBe('right');
+    // Checked slips can't be changed any more.
+    expect((clue('Gas given off') as HTMLButtonElement).disabled).toBe(true);
+    expect((term('Stroma') as HTMLButtonElement).disabled).toBe(true);
+
+    click('See results →');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith({
+      mode: 'match',
+      answers: [
+        { cardId: 'f1', chosen: 'Stroma' },
+        { cardId: 'f2', chosen: 'RuBisCO' },
+        { cardId: 'f3', chosen: 'Chlorophyll' },
+        { cardId: 'f4', chosen: 'Oxygen' },
+        { cardId: 'f5', chosen: 'Calvin cycle' },
+      ],
+      correct: 3,
+      total: 5,
+    });
+    expect(screen.getByText('3 / 5')).toBeTruthy();
   });
 });
 
@@ -484,6 +777,28 @@ describe('mixed quiz (#69)', () => {
     { id: 'm2', question: 'Plants give off oxygen.', answer: 'True', options: ['True', 'False'], explanation: null },
     { id: 'm1', question: 'Layer 3?', answer: 'Network', options: ['Physical', 'Network', 'Transport', 'Session'] },
   ];
+
+  it('reviews previous questions across parts and resumes a typed draft', () => {
+    render(<StudyViewer title="Exam" studyType="mixed" cards={MIXED} />);
+    click('Begin Part I →');
+    click('Network');
+    click('On to Part II →');
+    click('Begin Part II →');
+    click('False');
+    click('On to Part III →');
+    click('Begin Part III →');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Your answer' }), { target: { value: 'mitoch' } });
+
+    click('← Previous');
+    expect(screen.getByText('Reviewing question 2 of 3')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe("✗ Not quite. It's true.");
+    click('← Previous');
+    expect(screen.getByText('Reviewing question 1 of 3')).toBeTruthy();
+    click('Next question →');
+    click('Resume quiz →');
+    expect(screen.getByText('Question 3 of 3')).toBeTruthy();
+    expect((screen.getByRole('textbox', { name: 'Your answer' }) as HTMLInputElement).value).toBe('mitoch');
+  });
 
   it('opens each part with its own card, types Part III, and scores each part', () => {
     const onComplete = vi.fn<(r: StudyResult) => void>();
@@ -548,23 +863,33 @@ describe('read aloud (#77)', () => {
       }
     );
     localStorage.clear();
+    // Each test starts with Read aloud off. (Cleared storage alone isn't enough:
+    // the in-memory fallback for blocked storage would carry the last test's choice.)
+    localStorage.setItem('flashforge_read_aloud', '0');
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     localStorage.clear();
   });
 
-  // "🔊 Read aloud" on the quiz screen, "Read aloud" among the desk's tools.
+  // One Read aloud switch (#117): on reads the card at once and each one after.
   const readAloud = () => click(/Read aloud/);
+  const readAloudButton = () => screen.getByRole('button', { name: /Read aloud/ });
   const TF = [
     { id: 't1', question: 'Chloroplasts make most of the ATP', answer: 'False', options: ['True', 'False'], explanation: 'Mitochondria do.' },
   ];
 
-  it('shows no read-aloud controls where the browser cannot speak', () => {
+  it('shows no read-aloud control where the browser cannot speak', () => {
     vi.unstubAllGlobals();
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
     expect(screen.queryByRole('button', { name: /Read aloud/ })).toBeNull();
+  });
+
+  it('has one Read aloud switch and no separate Auto button', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+    expect(screen.getAllByRole('button', { name: /Read aloud/ })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Auto' })).toBeNull();
+    expect(readAloudButton().getAttribute('aria-pressed')).toBe('false');
   });
 
   it('reads the side of the flashcard that is showing', () => {
@@ -572,7 +897,6 @@ describe('read aloud (#77)', () => {
     readAloud();
     expect(spoken).toEqual(['Fluid inside the chloroplast']);
     flip();
-    readAloud();
     expect(spoken.at(-1)).toBe('Stroma');
   });
 
@@ -581,7 +905,6 @@ describe('read aloud (#77)', () => {
     readAloud();
     expect(spoken).toEqual(['Layer 3? Choices: Physical. Network. Transport.']);
     click('Transport');
-    readAloud();
     expect(spoken.at(-1)).toBe('Layer 3? Choices: Physical. Network. Transport. The answer is Network.');
   });
 
@@ -590,7 +913,6 @@ describe('read aloud (#77)', () => {
     readAloud();
     expect(spoken).toEqual(['True or false? Chloroplasts make most of the ATP.']);
     click('True');
-    readAloud();
     expect(spoken.at(-1)).toBe('True or false? Chloroplasts make most of the ATP. The answer is False. Mitochondria do.');
   });
 
@@ -603,11 +925,11 @@ describe('read aloud (#77)', () => {
     );
   });
 
-  it('reads each card by itself with Auto on, and remembers the choice', () => {
+  it('reads each card while it is on, stops when turned off, and remembers the choice', () => {
     const first = render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
     expect(spoken).toEqual([]);
-    click('Auto');
-    expect(screen.getByRole('button', { name: 'Auto' }).getAttribute('aria-pressed')).toBe('true');
+    readAloud();
+    expect(readAloudButton().getAttribute('aria-pressed')).toBe('true');
     expect(spoken).toEqual(['Fluid inside the chloroplast']);
     flip();
     expect(spoken.at(-1)).toBe('Stroma');
@@ -615,15 +937,26 @@ describe('read aloud (#77)', () => {
     expect(spoken.at(-1)).toBe('Enzyme that fixes CO2');
     expect(localStorage.getItem('flashforge_read_aloud')).toBe('1');
 
+    // Turning it off stops the reading, and the next card isn't read.
     const cancelsBefore = cancels;
-    first.unmount();
+    readAloud();
+    expect(readAloudButton().getAttribute('aria-pressed')).toBe('false');
     expect(cancels).toBeGreaterThan(cancelsBefore);
+    const spokenBefore = spoken.length;
+    flip();
+    sortTo('Got it');
+    expect(spoken).toHaveLength(spokenBefore);
+    expect(localStorage.getItem('flashforge_read_aloud')).toBe('0');
+
+    readAloud();
+    const cancelsOnUnmount = cancels;
+    first.unmount();
+    expect(cancels).toBeGreaterThan(cancelsOnUnmount);
 
     spoken = [];
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
     expect(spoken).toEqual(['Fluid inside the chloroplast']);
-    click('Auto');
-    expect(localStorage.getItem('flashforge_read_aloud')).toBe('0');
+    expect(readAloudButton().getAttribute('aria-pressed')).toBe('true');
   });
 
   it("reads the card that opens each part of a mixed quiz", () => {
@@ -634,7 +967,7 @@ describe('read aloud (#77)', () => {
 
   it('stops reading when the set is finished', () => {
     render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} />);
-    click('Auto');
+    readAloud();
     click('Network');
     click('Next question →');
     expect(spoken.at(-1)).toBe('Reliable transport? Choices: UDP. TCP. ARP.');
@@ -648,7 +981,7 @@ describe('read aloud (#77)', () => {
 
   it('stops reading when the flashcard deck is finished', () => {
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
-    click('Auto');
+    readAloud();
     sortTo('Got it');
     sortTo('Got it');
     const spokenBefore = spoken.length;
@@ -726,15 +1059,18 @@ describe('where a card came from', () => {
     expect(screen.getByText('From the document · Page 4')).toBeTruthy();
   });
 
-  it('shows the quote under each clue once it is matched', () => {
+  it('shows the quote under each clue once the round is checked', () => {
     render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={[...SOURCED_FLASH, ...SIX.slice(3)]} />);
     click('Match');
     expect(screen.queryByText(FROM)).toBeNull();
     pair('Fluid inside the chloroplast', 'Stroma');
-    expect(screen.getByText('From the document · Page 4')).toBeTruthy();
-    expect(screen.getByText(/The stroma is the fluid inside the chloroplast\./)).toBeTruthy();
     pair('Enzyme that fixes CO2', 'RuBisCO');
     pair('Pigment that absorbs light', 'Chlorophyll');
+    // Pairing alone gives nothing away (#119).
+    expect(screen.queryByText(FROM)).toBeNull();
+    click('Submit Answers');
+    expect(screen.getByText('From the document · Page 4')).toBeTruthy();
+    expect(screen.getByText(/The stroma is the fluid inside the chloroplast\./)).toBeTruthy();
     expect(screen.getByText(/Chlorophyll is the pigment that absorbs light\./)).toBeTruthy();
     // The clue with no quote adds nothing: two of the three have one.
     expect(screen.getAllByText(FROM)).toHaveLength(2);
@@ -774,5 +1110,243 @@ describe('cards that arrive while studying', () => {
     expect(screen.getByText('Question 1 of 2')).toBeTruthy();
     click('Next question →');
     expect(screen.getByText('Question 2 of 2')).toBeTruthy();
+  });
+});
+
+describe('Got it and Missed it pile card previews and modal (#149)', () => {
+  it('renders only the top card answer text directly on non-empty Got it and Missed it piles with pointer-events none, and updates as new cards land', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    // Before sorting any cards, neither pile has a top card preview
+    expect(screen.queryByTestId('pile-top-card-got')).toBeNull();
+    expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
+
+    // Sort card 1 ("Fluid inside the chloroplast" -> "Stroma") into Got it
+    sortTo('Got it');
+    const gotTop1 = screen.getByTestId('pile-top-card-got');
+    expect(gotTop1.textContent).toBe('Stroma');
+    expect(gotTop1.closest('.desk-card')?.getAttribute('style')).toContain('pointer-events: none');
+    expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
+
+    // Sort card 2 ("Enzyme that fixes CO2" -> "RuBisCO") into Missed it
+    sortTo('Missed it');
+    expect(screen.getByTestId('pile-top-card-got').textContent).toBe('Stroma');
+    expect(screen.getByTestId('pile-top-card-missed').textContent).toBe('RuBisCO');
+
+    // Sort card 3 ("Pigment that absorbs light" -> "Chlorophyll") into Got it;
+    // the top card on Got it now displays "Chlorophyll"
+    sortTo('Got it');
+    expect(screen.getByTestId('pile-top-card-got').textContent).toBe('Chlorophyll');
+    expect(screen.getByTestId('pile-top-card-missed').textContent).toBe('RuBisCO');
+  });
+
+  it('opens a native modal dialog from the View buttons, keeps focus inside on Tab, and returns focus to the View button on close', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    // Sort card 1 and card 3 into Got it, card 2 into Missed it
+    sortTo('Got it');
+    sortTo('Missed it');
+    sortTo('Got it');
+
+    // Clicking the View Got it pile button opens the Got it modal with all 2 sorted cards
+    const viewGotBtn = screen.getByRole('button', { name: 'View Got it pile (2 cards)' });
+    fireEvent.click(viewGotBtn);
+    const gotDialog = screen.getByRole<HTMLDialogElement>('dialog', { name: 'Got it pile' });
+    expect(gotDialog.tagName).toBe('DIALOG');
+    const closeBtn = within(gotDialog).getByRole('button', { name: 'Close pile cards' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    // Tab keeps focus inside the dialog
+    fireEvent.keyDown(window, { key: 'Tab' });
+    expect(document.activeElement).toBe(closeBtn);
+
+    const gotItems = within(gotDialog).getAllByRole('listitem');
+    expect(gotItems).toHaveLength(2);
+    expect(gotItems[0].textContent).toContain('Fluid inside the chloroplast');
+    expect(gotItems[0].textContent).toContain('Stroma');
+    expect(gotItems[1].textContent).toContain('Pigment that absorbs light');
+    expect(gotItems[1].textContent).toContain('Chlorophyll');
+
+    // Browsers block focus outside an open modal, so verify the order even in jsdom.
+    const focusView = viewGotBtn.focus.bind(viewGotBtn);
+    const focusViewSpy = vi.spyOn(viewGotBtn, 'focus').mockImplementation(() => {
+      expect(gotDialog.open).toBe(false);
+      focusView();
+    });
+    fireEvent.click(closeBtn);
+    expect(focusViewSpy).toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewGotBtn);
+
+    // Clicking the Missed it pile View button opens the Missed it modal with its sorted card
+    const viewMissedBtn = screen.getByRole('button', { name: 'View Missed it pile (1 card)' });
+    fireEvent.click(viewMissedBtn);
+    const missedDialog = screen.getByRole('dialog', { name: 'Missed it pile' });
+    expect(missedDialog).toBeTruthy();
+    const missedItems = within(missedDialog).getAllByRole('listitem');
+    expect(missedItems).toHaveLength(1);
+    expect(missedItems[0].textContent).toContain('Enzyme that fixes CO2');
+    expect(missedItems[0].textContent).toContain('RuBisCO');
+
+    // Pressing Escape closes the modal and returns focus to the Missed it View button
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewMissedBtn);
+
+    fireEvent.click(viewMissedBtn);
+    const backdrop = screen.getByRole('dialog', { name: 'Missed it pile' });
+    fireEvent.click(backdrop);
+    expect(backdrop.hasAttribute('open')).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewMissedBtn);
+
+    fireEvent.click(viewMissedBtn);
+    const cancelDialog = screen.getByRole('dialog', { name: 'Missed it pile' });
+    fireEvent(cancelDialog, new Event('cancel', { cancelable: true }));
+    expect(cancelDialog.hasAttribute('open')).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(viewMissedBtn);
+  });
+
+  it('keeps sorted answers readable in the phone dialog and off the scaled pile cards', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(359);
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    await waitFor(() => expect(screen.getByTestId('view-pile-got').textContent).toBe('View cards'));
+    sortTo('Got it');
+    expect(screen.queryByTestId('pile-top-card-got')).toBeNull();
+    click('View Got it pile (1 card)');
+    const dialog = screen.getByRole('dialog', { name: 'Got it pile' });
+    expect(within(dialog).getByText('Stroma')).toBeTruthy();
+    expect(screen.getByText('Card 2 of 3')).toBeTruthy();
+  });
+
+  it('hides pile answers and View buttons during forward-only assessments (#102)', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} allowBack={false} />);
+    sortTo('Got it');
+    sortTo('Missed it');
+    expect(screen.queryByTestId('pile-top-card-got')).toBeNull();
+    expect(screen.queryByTestId('pile-top-card-missed')).toBeNull();
+    expect(screen.queryByTestId('view-pile-got')).toBeNull();
+    expect(screen.queryByTestId('view-pile-missed')).toBeNull();
+  });
+});
+
+describe('streaming & empty-deck guards (#204)', () => {
+  it('keeps Match pairings intact when cards stream in and does not soft-lock between rounds', () => {
+    const view = render(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 4)} expected={6} />);
+    click('Match');
+    // Pair 1 of 4 in round 0, then 5th card arrives mid-round.
+    pair('Fluid inside the chloroplast', 'Stroma');
+    view.rerender(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 5)} expected={6} />);
+    // Existing pairing is still intact!
+    expect(clue('Fluid inside the chloroplast').textContent).toContain('Stroma');
+
+    // Finish round 0 (4 cards). Now test finishing 5 cards before 6th arrives.
+    cleanup();
+    const view2 = render(<StudyViewer title="Bio" studyType="flashcard" cards={SIX.slice(0, 5)} expected={6} />);
+    click('Match');
+    for (const c of SIX.slice(0, 5)) pair(c.question, c.answer);
+    click('Submit Answers');
+    click('See results →');
+    expect(screen.getByText('Session done')).toBeTruthy();
+
+    // 6th card arrives after finishing round 0 of 5: should open round 1 cleanly instead of soft-locking.
+    view2.rerender(<StudyViewer title="Bio" studyType="flashcard" cards={SIX} expected={6} />);
+    expect(clue(SIX[5].question)).toBeTruthy();
+  });
+
+  it('waits until all expected cards arrive before firing onComplete once', () => {
+    const onComplete = vi.fn<(r: StudyResult) => void>();
+    const view = render(<StudyViewer title="Networking" studyType="multiple_choice" cards={[MC_CARDS[0]]} expected={2} onComplete={onComplete} />);
+    click('Network');
+    click('See your score →');
+    expect(onComplete).not.toHaveBeenCalled();
+
+    view.rerender(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} expected={2} onComplete={onComplete} />);
+    click('TCP');
+    click('See your score →');
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ total: 2, correct: 2 }));
+  });
+
+  it('never displays NaN% correct when rendered with zero cards', () => {
+    render(<QuizDesk title="Empty quiz" studyType="multiple_choice" cards={[]} />);
+    expect(screen.getByText('0% correct')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+
+    cleanup();
+    render(<FlashcardDesk title="Empty flashcards" cards={[]} />);
+    expect(screen.getByText('in Got it')).toBeTruthy();
+    expect(screen.queryByText(/NaN/)).toBeNull();
+  });
+});
+
+describe('Flip scrolling and Match missed-card focus (#205)', () => {
+  it('enables pointer events on the current card in Flip mode so text scrolls and clicking the card flips and focuses the flip button', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+
+    const clueText = screen.getByText('Fluid inside the chloroplast');
+    const deskCard = clueText.closest('.desk-card') as HTMLElement;
+    expect(deskCard.style.pointerEvents).toBe('auto');
+
+    // Selecting text does not flip the card.
+    vi.spyOn(window, 'getSelection').mockReturnValue({
+      type: 'Range',
+      toString: () => 'Fluid',
+    } as unknown as Selection);
+    fireEvent.click(clueText);
+    expect(screen.getByRole('button', { name: 'Flip the card' })).toBeTruthy();
+
+    // Regular click on the card face flips it and moves focus to the flip button.
+    vi.restoreAllMocks();
+    fireEvent.click(clueText);
+    const flipBack = screen.getByRole('button', { name: 'Flip back' });
+    expect(flipBack).toBeTruthy();
+    expect(document.activeElement).toBe(flipBack);
+  });
+
+  it('moves focus into MatchBoard when starting Missed-it practice from Match mode', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS.slice(0, 2)} />);
+    click('Match');
+    // Pair both cards wrong so both go to Missed it.
+    pair('Fluid inside the chloroplast', 'RuBisCO');
+    pair('Enzyme that fixes CO2', 'Stroma');
+    click('Submit Answers');
+    click('See results →');
+
+    click('Study the 2 missed cards again');
+    const clues = screen.getByRole('list', { name: 'Clues' });
+    const firstSlip = within(clues).getAllByRole('button')[0];
+    expect(document.activeElement).toBe(firstSlip);
+  });
+});
+
+describe('follow-ups to streaming Match and card clicks (#204, #205)', () => {
+  it('counts Missed-it practice rounds from the practice cards while new cards arrive', () => {
+    const words = ['Ant', 'Bee', 'Cat', 'Dog', 'Eel', 'Fox', 'Gnu', 'Hen', 'Ibis', 'Jay'];
+    const ten = words.map((w, i) => ({ id: `z${i}`, question: `${w} clue`, answer: `${w} term` }));
+    const round = () => document.body.textContent?.match(/Round [0-9]+ of [0-9]+/)?.[0];
+    const view = render(<StudyViewer title="Zoo" studyType="flashcard" cards={ten.slice(0, 5)} expected={10} />);
+    click('Match');
+    pair('Ant clue', 'Bee term');
+    pair('Bee clue', 'Ant term');
+    for (const w of ['Cat', 'Dog', 'Eel']) pair(`${w} clue`, `${w} term`);
+    click('Submit Answers');
+    click('See results →');
+    click('Study the 2 missed cards again');
+    expect(round()).toBe('Round 1 of 1');
+
+    // Five more cards arrive: the 2 practice cards stay a round, then the 5 new ones.
+    view.rerender(<StudyViewer title="Zoo" studyType="flashcard" cards={ten} expected={10} />);
+    expect(round()).toBe('Round 1 of 2');
+  });
+
+  it('focuses the flip button without the keyboard focus ring when the card is clicked', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    fireEvent.click(screen.getByText('Fluid inside the chloroplast'));
+    expect(screen.getByRole('button', { name: 'Flip back' })).toBeTruthy();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
   });
 });

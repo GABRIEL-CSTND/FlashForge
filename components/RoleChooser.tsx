@@ -1,7 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import ModalDialog from '@/components/ModalDialog';
+import { navigateFromGenerator } from '@/components/make/useGenerationLeave';
 import { supabase } from '@/lib/supabase';
 import { signOut } from '@/lib/auth';
 import { useProfile } from '@/components/ProfileProvider';
@@ -26,6 +28,8 @@ const OPTIONS: { value: SelfSelectableRole; title: string; description: string }
 // of the page instead of navigating, so flows underneath (like finishing a
 // save after the Google sign-in redirect) keep running.
 export default function RoleChooser() {
+  const titleId = useId();
+  const descriptionId = useId();
   const router = useRouter();
   const { profile, refreshProfile } = useProfile();
   const [selected, setSelected] = useState<SelfSelectableRole | null>(null);
@@ -62,7 +66,7 @@ export default function RoleChooser() {
       // 409 means it was already chosen (e.g. in another tab): just pick up
       // whatever is stored.
       await refreshProfile();
-      if (res.ok && body.role === 'teacher') router.push('/teacher');
+      if (res.ok && body.role === 'teacher') navigateFromGenerator(() => router.push('/teacher'));
     } catch {
       setError('Could not reach the server. Check your connection and try again.');
     } finally {
@@ -71,71 +75,70 @@ export default function RoleChooser() {
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="role-chooser-title"
-      className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-6"
+    <ModalDialog
+      titleId={titleId}
+      descriptionId={descriptionId}
+      dismissible={false}
+      className="max-h-[calc(100dvh-3rem)] w-[calc(100%-3rem)] max-w-md space-y-5 overflow-y-auto rounded-xl border bg-background p-6 shadow-xl"
     >
-      <div className="w-full max-w-md space-y-5 rounded-xl border bg-background p-6 shadow-xl">
-        <div className="space-y-1 text-center">
-          <h2 id="role-chooser-title" className="text-xl font-semibold">
-            Welcome to FlashForge!
-          </h2>
-          <p className="text-sm text-muted">Are you a student or a teacher?</p>
-        </div>
-
-        <fieldset className="space-y-2" disabled={submitting}>
-          <legend className="sr-only">Choose your role</legend>
-          {OPTIONS.map((opt) => (
-            <label
-              key={opt.value}
-              className={`block cursor-pointer rounded-lg border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${
-                selected === opt.value
-                  ? 'border-accent bg-accent/10'
-                  : 'border-border hover:border-accent'
-              }`}
-            >
-              <input
-                type="radio"
-                name="role"
-                value={opt.value}
-                checked={selected === opt.value}
-                onChange={() => setSelected(opt.value)}
-                className="sr-only"
-              />
-              <span className="block font-medium">{opt.title}</span>
-              <span className="mt-1 block text-sm text-muted">{opt.description}</span>
-            </label>
-          ))}
-        </fieldset>
-
-        <p className="text-center text-xs text-muted">
-          You can only choose once. If you pick the wrong one, ask an admin to change it.
-        </p>
-
-        {error && (
-          <p role="alert" className="text-center text-sm text-pencil">
-            {error}
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={handleContinue}
-          disabled={!selected || submitting}
-          className="btn btn-primary btn-lg w-full"
-        >
-          {submitting ? 'Saving...' : 'Continue'}
-        </button>
-
-        <p className="text-center text-xs text-muted">
-          Wrong account?{' '}
-          <button type="button" onClick={() => signOut()} className="underline hover:text-ink">
-            Sign out
-          </button>
-        </p>
+      <div className="space-y-1 text-center">
+        <h2 id={titleId} className="text-xl font-semibold">
+          Welcome to FlashForge!
+        </h2>
+        <p id={descriptionId} className="text-sm text-muted">Are you a student or a teacher?</p>
       </div>
-    </div>
+
+      <fieldset className="space-y-2" disabled={submitting}>
+        <legend className="sr-only">Choose your role</legend>
+        {OPTIONS.map((opt, index) => (
+          <label
+            key={opt.value}
+            className={`block cursor-pointer rounded-lg border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-accent ${
+              selected === opt.value
+                ? 'border-accent bg-accent/10'
+                : 'border-border hover:border-accent'
+            }`}
+          >
+            <input
+              type="radio"
+              name="role"
+              value={opt.value}
+              checked={selected === opt.value}
+              onChange={() => setSelected(opt.value)}
+              data-initial-focus={index === 0 ? '' : undefined}
+              className="sr-only"
+            />
+            <span className="block font-medium">{opt.title}</span>
+            <span className="mt-1 block text-sm text-muted">{opt.description}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      <p className="text-center text-xs text-muted">
+        You can only choose once. If you pick the wrong one, ask an admin to change it.
+      </p>
+
+      {error && (
+        <p role="alert" className="text-center text-sm text-pencil">
+          {error}
+        </p>
+      )}
+
+      <button
+        type="button"
+        onClick={handleContinue}
+        disabled={!selected || submitting}
+        className="btn btn-primary btn-lg w-full"
+      >
+        {submitting ? 'Saving...' : 'Continue'}
+      </button>
+
+      <p className="text-center text-xs text-muted">
+        Wrong account?{' '}
+        <button type="button" onClick={() => signOut()} className="underline hover:text-ink">
+          Sign out
+        </button>
+      </p>
+    </ModalDialog>
   );
 }

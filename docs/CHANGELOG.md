@@ -3,10 +3,279 @@
 Notable changes to FlashForge, newest first. Issue and PR numbers refer to
 [GABRIEL-CSTND/FlashForge](https://github.com/GABRIEL-CSTND/FlashForge).
 
-## Desk redesign (on `dev`, not on the live site yet)
+## Unreleased (on `dev`, not on the live site yet)
 
-The new look, built in 7 phases on the `UI_changes` branch and merged into `dev` on
-2026-11-11. It changes how the app looks, not how it works.
+Changes merged into `dev` after the 2026-12-10 release go here, and reach the live site
+with the next release of `dev` to `main`.
+
+## 2026-12-10
+
+Released to the live site on 2026-12-10 (PR #224): everything merged into `dev` after the
+2026-11-16 release. There is only one Supabase database, so the migrations in this section
+were already applied there before the release, except two that wait on purpose. The private
+card quotes migration (`20261121000310`, #128) goes in after this release is deployed, as the
+[release checklist](RELEASE_CHECKLIST.md#private-card-quotes-cutover-128) says, and
+`20261206000100` waits until email delivery is set up. Error reports (#136) and notification
+emails stay off on the live site until their settings are added in Vercel.
+
+### Security
+
+- **Saved set validation (#134).** Saving checks titles up to 256 characters and
+  source filenames or links up to 2,048 characters. The database also enforces the
+  title limit on renames, and save errors keep database details in server logs.
+  Removed five unused starter images.
+- **Browser security headers (#130).** FlashForge blocks framing, disables MIME sniffing,
+  limits referrer details on cross-origin requests, and disables camera, microphone and geolocation access.
+- **Dependabot is on, and the dev tools are patched (#135).** Dependabot alerts and
+  security updates are turned on for the repository. Its first pull requests patch
+  `brace-expansion`, `minimatch` and `source-map-js` (#166, #167, #171) and move `vitest`
+  from 3.2.7 to 5.1.2 (#169), fixing the `vitest`, `@vitest/mocker` and `tinypool`
+  advisories. vitest 5 needs `@types/node` 22 or newer and Node 22.12 or newer, so
+  `@types/node` moves from 20.19.43 to 22.20.7 and the README now asks for Node 22.12;
+  `vitest.config.ts` sets the JSX runtime with Vite 8's `oxc` option instead of
+  `esbuild`. `npm audit --omit=dev` reports nothing.
+
+### Fixed
+
+- **Review follow-ups for #204, #205 and #208.** Missed it practice in Match counts its
+  rounds from the practice cards when more cards arrive while the AI is still writing
+  (it showed too many rounds and could deal a one-card round). Clicking a flashcard to
+  flip it no longer draws the keyboard focus ring. The role chooser keeps Shift+Tab
+  inside the dialog after *I'm a teacher* is chosen: `ModalDialog` now treats a radio
+  group as one tab stop.
+- **Study desk streaming & empty-deck percentage (#204).** Preserved active and
+  completed Match round boundaries when new cards stream in so pairings are never wiped
+  and the desk never soft-locks, prevented `onComplete` from firing before all
+  `expected` cards arrive in `FlashcardDesk` and `QuizDesk`, and guarded empty-deck
+  percentages against `NaN% correct`.
+- **FlashcardDesk Flip-mode scrolling & Match practice focus (#205).** Enabled
+  `pointer-events: auto` on the current card in Flip mode so overflowing card text can
+  scroll while clicks (excluding text selections) focus and trigger the flip button,
+  and moved focus to the first slip of `MatchBoard` when starting Missed-it practice
+  from Match mode.
+- **RoleChooser and StudentResultsPanel modal focus & scroll (#208).** Migrated
+  `RoleChooser` and `StudentResultsPanel` to the shared `ModalDialog` wrapper so both
+  trap keyboard focus inside while open, restore focus on close, scroll cleanly without
+  clipping on short viewports (`max-h-[calc(100dvh-3rem)] overflow-y-auto`), and keep
+  mandatory role selection open on `Escape`.
+- **CardEditor tablist keyboard navigation and set rename accessibility (#210).** Added
+  roving `tabIndex` and `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard switching with
+  focus movement to `CardEditor` tabs, and added `aria-label`, `aria-invalid`,
+  `aria-describedby`, and `role="alert"` error announcements to the set rename input.
+- **Save Set and Open Room error recovery (#202).** Wrapped `handleSave` on `/` and
+  `host()` on `/play` in `try/catch` so network or room-claim failures re-enable the
+  buttons and show an accessible error message instead of staying stuck on `"Saving..."`
+  or `"Opening a room…"`, while keeping `"Opening a room…"` disabled during navigation
+  after a successful claim.
+- **Live game reload state, focus restoration, and announcements (#207).** Locked
+  already-answered choice slips and preserved `"Not this time."` verdicts when
+  reloading mid-question (including `answered` on `reveal.results` in `roomView()`),
+  moved focus to `"Locked in. Waiting for the others…"` on choice picks and kept focus
+  on the stage when `GuessForm` unmounts or host confirmations toggle, added
+  `aria-live="polite"` / `role="status"` to question reveal and time-up banners, added
+  a retry button and `role="alert"` to saved-deck load errors in `DeckPicker`, and
+  marked empty nickname errors with `aria-invalid` and `role="alert"` on `/play`.
+- **Upgraded Next.js to 16.5.1 (#194):** upgraded `next` and `eslint-config-next` from
+  16.4.6 to 16.5.1 so Chrome's hidden-document `ViewTransition` skip reason is treated as
+  an expected skip instead of triggering a global recoverable error (React #38034), while
+  genuine snapshot failures still report. Committed the `AGENTS.md` generated by Next
+  16.5.1 and added `components/desk/view-transition.test.ts`.
+- **Assignment dialog focus (#186).** Keyboard focus stays in the dialog and returns to its opener. Older Safari uses a visibility fallback.
+- **Generator cancellation (#188).** Leaving intentionally can cancel an unfinished guide. A network interruption can still finish into History for signed-in users. Provider attempts use separate model budgets, and a full source store no longer discards a completed guide.
+- **Student NotificationBell clamping, stale-fetch guard, and error state (#203).**
+  Added `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport clamping to
+  `NotificationBell`, guarded against out-of-order responses across concurrent refreshes
+  or account switches, and added loading/error states with a `"Try again"` button instead
+  of silently showing `"No teacher posts yet"`.
+- **ActivityNotificationBell popover clipping (#197).** Aligned the admin and teacher
+  notification bell popover to open to the right (`sm:left-0` and `sm:top-[calc(100%+10px)]`,
+  matching `NotificationBell`) with `sm:max-w-[calc(100vw-2rem)]` and horizontal viewport
+  clamping so the panel stays inside the viewport across mobile, tablet, and desktop widths.
+- **NotesSheet focus ring and drag-leave highlight (#209).** Added a `:focus-visible`
+  inset brass ring on `.notes-sheet` for keyboard users and guarded `onDragLeave` so
+  dragging a file over child elements no longer flickers the drop highlight off.
+- **SlipMenu overflow, clipping, and downward option order (#196).** Added horizontal
+  and vertical scrollport padding with `overflow-x: hidden` and subtle scrollbar styling
+  when `SlipMenu` needs vertical scrolling so rotated paper slips are not clipped and
+  never trigger a horizontal scrollbar. When `SlipMenu` flips downward near the top of
+  the viewport, options now render in natural top-to-bottom order (`flex-col`) with
+  matching `ArrowUp`/`ArrowDown` navigation, and inline layout styles reset cleanly on
+  viewport resize and reopen.
+- **MatchBoard mobile term slips and grading labels (#206).** Added vertical padding
+  (`py-2`), `min-w-0`, and `[overflow-wrap:anywhere]` to mobile term slips so long
+  words wrap cleanly in the 2-column grid, and added `Right`/`Wrong` status to
+  submitted term slips' `aria-label`.
+- **Admin search loading state (#201).** Submitting the search form on `/admin/sets` or
+  `/admin/users` with an unchanged (or empty) query now re-runs the fetch instead of
+  leaving the page stuck on `"Loading sets..."` or `"Loading users..."`.
+- **Large PDF uploads (#132).** Dense page text fits the upload limit, with sampling
+  spread across the document when trimming alone is insufficient. The browser keeps
+  reading between page batches in background tabs without relying on timers. Reader
+  download failures and PDFs just above 100 MB have clearer messages.
+- **Removed ownerless study sets and scoped set access strictly to owners, classes and admins (#131):**
+  legacy study sets without an owner (`user_id` null) and their cards, assignments and
+  attempts are removed by migration `20261128000200_remove_ownerless_sets.sql`.
+  `flashcard_sets.user_id` is now `NOT NULL`, the `"Sets are viewable by owner or anon-created"`
+  policy is replaced by `"Sets are viewable by owner"`, and `study_set_source()` and
+  `lib/attempts.ts` no longer grant access to ownerless sets. Applied to the live database
+  on 2026-11-30: it removed 28 sets and their 128 cards, none of them assigned to a class
+  or with saved scores. `20261121000310_private_card_quotes.sql`, still to be applied, no
+  longer brings back the ownerless rule in `study_set_source()`.
+- **Upgraded Next.js to 16.4.6 (#127):** upgraded `next` and `eslint-config-next` from
+  16.3.3 to 16.4.6, resolving all 17 published `next` security advisories (`npm audit`
+  now reports nothing for `next`).
+- **One Read aloud switch (#117):** the study desk had a Read aloud button and a separate
+  Auto switch that did nearly the same thing, which confused people. They're now one brass
+  **Read aloud** switch: turning it on reads the card on screen straight away, then each
+  card as it comes up and the answer once it's shown (on quizzes too, which before only
+  read the answer when asked); turning it off stops the reading. The choice is remembered
+  on the device as before.
+- **Database checks no longer depend on who's an admin:** `assignments-rls-check.sql`,
+  `generation-limits-check.sql`, `generation-logs-check.sql` and `admin-users-check.sql`
+  took the oldest live accounts as their students and non-admins. Once those accounts
+  became admins, 8 rows failed: admins can read every set and change the limits, and
+  one account's real role change was counted with the check's own. Each check now makes
+  its own accounts inside the transaction and gives them the roles it needs.
+
+### Added
+
+- **Teacher activity notifications (#183):** teachers get a header notification bell
+  (`ActivityNotificationBell.tsx`) with a server-saved unread badge when a student joins
+  one of their classes or completes one of its assignments or quizzes (up to 100 recent
+  alerts per teacher, with a link to the class; private practice and other teachers'
+  classes are excluded, and alerts disappear if the student leaves or is removed). When
+  teacher email alerts are enabled, the shared Resend worker also emails the teacher's
+  verified address. Migration `20261208000100_teacher_activity_notifications.sql` (apply
+  before deploying the app).
+- **Admin activity notifications (#182):** admins get a header notification bell
+  (`ActivityNotificationBell.tsx`) listing the latest 100 recorded events per admin with
+  server-saved read state across devices: new user registrations, every sign-in, account
+  deletions, profile name changes, role choices, generated and deleted History guides,
+  saved, edited, renamed and deleted sets, completed study attempts, class and assignment
+  changes, and admin audit actions. **Admin → Users** now also searches by exact account
+  UUID so admins can look up an alert's `Account ID`. When admin email delivery is
+  enabled, a signed `pg_cron` worker (`/api/internal/admin-activity-email`) emails
+  verified admins via Resend on **new user registrations** (`New user registered`), while
+  keeping sign-ins and routine activity in the bell so Resend's 100/day free quota is
+  preserved. Migration `20261207000100_admin_activity_email.sql` (apply before deploying
+  the app).
+- **See the cards in the Got it and Missed it piles (#149):** the top card on each
+  non-empty flashcard pile shows its term in the laptop layout. **View** on the pile label
+  or **View cards** below the phone tray opens a dialog listing the sorted cards with their
+  clues and terms. Forward-only assessments hide the pile terms and View buttons (#102).
+- **Student email notifications.** FlashForge can email enrolled students about
+  new assignments, quizzes, learning materials, and class files. Delivery requires
+  a verified sender domain and configured Resend credentials.
+- **Error reporting (#136).** An optional Sentry integration reports browser and
+  server failures without sending account details, study material, or raw error
+  content. The Privacy page explains what these reports contain.
+- **Stay in the card-entry tab when adding cards (#105):** added a dedicated *Enter cards*
+  tab in `CardEditor` for back-to-back flashcard and question creation. Saving a new card
+  persists it immediately without closing the editor or switching back to the study view,
+  resets the question and answer inputs, returns focus to the first input field, increments
+  the card counter, and displays an inline *Card saved!* status badge.
+- **Shared daily generation limit (#133).** FlashForge starts with a cap of 20
+  AI study guide attempts per quota day across all accounts and signed-out
+  visitors. Admins can change it on **Admin → Usage**. When it runs out, users
+  see the reset time in their own time zone.
+- **Forward-only assessments (#102).** Teachers can turn off **Allow going back** for a class assignment or quiz. Students see the setting before opening the assessment and move through cards in order.
+- **Previous card during study (#101).** Review earlier flashcards in Flip or Type mode
+  and earlier quiz questions. Previously recorded answers and scores are preserved when you resume.
+- **Student notification bell for teacher posts (#110):** signed-in students get a bell on
+  the front of the card box, with a badge counting the assignments, quizzes, learning
+  materials and class files their teachers posted that they haven't opened. It checks when
+  a page opens, when the bell is opened and when the window gets focus, so a new post shows
+  up the next time a student opens a page or comes back to the tab. It isn't live yet:
+  that needs a migration (see ARCHITECTURE, "Student notifications"). The bell opens a
+  list of recent posts with times, class and teacher; picking one opens it and marks it
+  read, and *Mark all as read* clears the badge. What's been read is remembered on that
+  device (`localStorage`). On a phone the list spans the front of the card box.
+- **View source file (#111):** a guide made from a file keeps the file, so its owner can open
+  it again from History or the saved set: PDFs and photos show in the page, TXT, Word and
+  PowerPoint files as text, and any can be downloaded. The new deck has it too, right after
+  it's made, signed in or not. Signed in, the browser sends a PDF's original along with its
+  text (#44) when both fit in one request; for a bigger PDF the text is kept. Saving a guide
+  gives the set the same copy, and each user keeps up to 25 MB of files (150 MB for
+  everyone), the oldest unsaved guides' files making room first. Only the owner can open
+  them. Migrations `20261121000100_guide_source_files.sql` and
+  `20261121000110_guide_source_files_room.sql`. See ARCHITECTURE, "Source files".
+- **Share source material with a class (#116):** when a teacher posts a set to a class,
+  *Share source material with students* (off unless turned on; also a checkbox under the item
+  on the class page) lets the class's students open the set's file and see its cards' quotes
+  while they study it. Otherwise only the set's owner sees them. Migrations
+  `20261121000300_class_source_material.sql` (the setting, and `study_set_source()`, which the
+  set page now reads the quotes through) and `20261121000310_private_card_quotes.sql` (moves
+  the quotes off the cards; apply it with the release to `main`).
+- **Play live (#26): quiz friends at the same time**, in the style of jklm.fun's PopSauce.
+  *Play live* on the front of the card box opens `/play`: pick a nickname, then open a room
+  or join one with its 4-character code (or link, `/play/K7MQ`). No account is needed.
+  - **The lobby:** players arrive while the host picks the deck. The host can make a new one
+    right there, exactly as on the home page; its cards are never shown, only how many have
+    been written, so the host can play fairly. Signed in, the host can also pick a deck from
+    My Sets or History, and players are told the host may know the answers. A set's page
+    has *Play live with friends*, which opens a room with that deck. The host picks 10, 20
+    or 30 seconds a question and whether to play too (off: just run it, on a projector).
+  - **The game:** everyone gets the same question at once, with a countdown. Multiple
+    choice and true or false take one pick, kept secret until time is up; flashcards and a
+    mixed quiz's Part III are typed, and can be guessed until right, with one typo allowed
+    (`checkTypedAnswer`). A right answer earns 50 points plus up to 50 for speed. The answer
+    shows when time is up or everyone has answered, for 4 seconds, then the next question
+    comes. Then a podium, the standings and *Play again*.
+  - **How it works:** the host's browser runs the game (`lib/live-game.ts`), and the other
+    browsers talk to it through two public Supabase Realtime broadcast channels per room
+    (`lib/live-room.ts`): the room, which only the host sends on, and the host's inbox,
+    which players send to over Realtime's REST API without joining it. No database tables,
+    migration or API routes. Nothing about a game is saved, and it doesn't count toward
+    scores or grade books. Rooms hold 30 players. See ARCHITECTURE, "Live games".
+  - The home page's request code is now also in `lib/guide-request.ts`, which the lobby
+    uses; the home page moves onto it once its redesign (#108) has settled.
+  - Answer slips can keep a pick secret: lifted with a brass edge until the answer is known.
+- **Class files (#112):** teachers post files to a class under *Class files* on its page (PDF,
+  Word, PowerPoint, TXT or photos, up to 4 MB each), and the class's students download them
+  from *My classes*. A teacher's classes keep up to 50 MB of files in all (100 MB for
+  everyone); a file that doesn't fit is refused with a message. Files go with their class.
+  Migration `20261121000400_class_file_posts.sql`.
+- **Full screen (#126):** a four-corner button beside *Play live* on the front of the card
+  box puts the whole app in full screen and back. Browsers that can't (Safari on iPhone,
+  for one) don't show it; if the browser refuses, a short note says so for 4 seconds.
+
+### Changed
+
+- **Admin alerts show names (#182).** The admin notification bell shows the person's
+  name instead of their account ID. The names are looked up each time the bell loads, so
+  an alert shows the person's current name. An account without a name still shows its
+  account ID.
+- **Automated pull request checks (#139).** GitHub Actions runs TypeScript, lint,
+  and tests on pull requests into `dev` and `main` using Node.js 24 and placeholder
+  environment variables.
+- **Custom deck sizes, up to 50 cards (#104):** the Make Card's *how many* slips add 40
+  and 50 to the presets and take any whole number from 5 to 50 typed in (it was 5 to 30).
+  Decks over 30 get more time: `/api/generate` may run for 150 seconds (was 90), each
+  question over 30 adds 2.5 seconds to the AI's budget and 1.5 seconds to each model's
+  timeout, and a timeout on such a deck goes straight to the next model. The page says a
+  deck that big can take a couple of minutes.
+- **Assignments, quizzes and learning materials (#115):** a teacher shares a set with a class
+  as an assignment, a quiz or a learning material, and can change it later on the class
+  page; the class page and *My classes* list the three apart. Assignments and quizzes have
+  due dates and Grade Book scores as before. Learning materials are for practice: no due
+  date, and studying them isn't scored for the teacher. Making a graded set a learning
+  material asks first, since its scores leave the Grade Book until it's changed back.
+  Sets shared before are assignments. Migration `20261121000200_class_content_categories.sql`.
+- **Match is checked when you submit (#119):** picking a clue and a term only pairs them. Each
+  pair takes its own colour (blue, purple, teal, orange or pink) and number, and any pair can
+  be taken apart or moved. **Submit Answers** checks the whole round at once: right pairs turn
+  green, wrong ones red pencil with the right term under the clue, and the quotes appear. A
+  card's answer is the term it was paired with when the round was submitted, not the first
+  one picked, so changing your mind before submitting no longer counts against you.
+- **Sign in with Google asks which account to use:** Google always shows its account
+  chooser (`prompt: 'select_account'`), so someone on a shared or school computer no
+  longer signs straight back in as whoever used it last.
+
+## 2026-11-16: the desk redesign
+
+Released to the live site on 2026-11-16 (PR #99, `main` = `bde2106`), together with the next
+section. The new look was built in 7 phases on the `UI_changes` branch and merged into `dev`
+on 2026-11-11. It changes how the app looks, not how it works.
 
 ### Changed
 - **Friendly error and 404 pages** (2026-11-14, #91): a page that breaks shows *Something
@@ -173,11 +442,11 @@ The new look, built in 7 phases on the `UI_changes` branch and merged into `dev`
 - The header tests (`app/upload-header.test.tsx`) became tests for the card box and the
   library card (`components/desk/`): 805 tests in all.
 
-## Unreleased (on `dev`, not on the live site yet)
+## 2026-11-16
 
-Everything here was done between 2026-10-20 and 2026-10-24. It reaches the live site when `dev` is merged
-into `main`. There is only one Supabase database, so changes marked **(live)** are
-already applied there.
+Released to the live site on 2026-11-16 (PR #99), with the desk redesign above: everything
+done on `dev` between the 2026-10-04 release and 2026-11-14. There is only one Supabase
+database, so changes marked **(live)** were applied there before the release.
 
 ### Security
 - **Browsers can't write cards, even if a policy slips later (live)** (PR #84 and its review):

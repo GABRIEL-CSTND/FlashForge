@@ -3,6 +3,8 @@ import { NextRequest } from 'next/server';
 import { createFakeSupabase, fakeUuid, type FakeDb } from '@/test-utils/fake-supabase';
 
 const fake = vi.hoisted(() => ({ current: null as null | ReturnType<typeof import('@/test-utils/fake-supabase').createFakeSupabase> }));
+const delivery = vi.hoisted(() => ({ schedule: vi.fn() }));
+vi.mock('@/lib/class-post-email', () => ({ scheduleClassPostEmails: delivery.schedule }));
 vi.mock('@/lib/supabase-admin', () => ({
   supabaseAdmin: {
     from: (t: string) => fake.current!.client.from(t),
@@ -12,10 +14,12 @@ vi.mock('@/lib/supabase-admin', () => ({
 }));
 
 import * as setAssignments from '@/app/api/teacher/sets/[id]/assignments/route';
+import * as classFiles from '@/app/api/teacher/classes/[id]/files/route';
 import * as classAssignment from '@/app/api/teacher/classes/[id]/assignments/[assignmentId]/route';
 import * as classRoute from '@/app/api/teacher/classes/[id]/route';
 import * as studentClasses from '@/app/api/student/classes/route';
 import { listStudentAssignments } from '@/lib/assignments';
+import { resolveAssignment } from '@/lib/attempts';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 
 const USERS = {
@@ -33,6 +37,7 @@ const CLASSES = { a: fakeUuid(), b: fakeUuid(), theirs: fakeUuid() };
 let db: FakeDb;
 
 beforeEach(() => {
+  delivery.schedule.mockClear();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(NOW);
   fake.current = createFakeSupabase({
@@ -41,6 +46,7 @@ beforeEach(() => {
       flashcard_sets: { unique: [['id']], cascade: [{ table: 'assignments', column: 'set_id' }] },
       classes: { unique: [['id'], ['join_code']], cascade: [{ table: 'assignments', column: 'class_id' }, { table: 'class_members', column: 'class_id' }] },
       class_members: { unique: [['class_id', 'student_id']] },
+      class_files: { unique: [['id']], defaults: { id: fakeUuid, size_bytes: () => 5 } },
       assignments: {
         unique: [['id'], ['class_id', 'set_id']],
         defaults: { id: fakeUuid, created_at: () => new Date().toISOString(), due_at: () => null },
@@ -81,7 +87,38 @@ const assign = async (token: Token, setId: string, body: unknown) => json(await 
 const view = async (token: Token, setId: string) => json(await setAssignments.GET(req('GET', token), ctx({ id: setId })));
 const rows = () => db.rows.assignments;
 
+it('schedules mail after an authorized binary class file post and keeps upload quotas', async () => {
+  const upload = (token: Token, classId: string, filename = 'notes.txt') => {
+    const body = new FormData();
+    body.append('file', new File(['hello'], filename));
+    return classFiles.POST(new NextRequest('http://localhost/api/x', {
+      method: 'POST', body, headers: { authorization: `Bearer ${token}` },
+    }), ctx({ id: classId }));
+  };
+  expect((await upload('stu', CLASSES.a)).status).toBe(403);
+  expect((await upload('t2', CLASSES.a)).status).toBe(404);
+  expect((await upload('t1', CLASSES.a, 'notes.exe')).status).toBe(400);
+  db.failNext('class_files', 'insert', { code: 'PT413', message: 'full', hint: 'teacher' });
+  expect((await upload('t1', CLASSES.a)).status).toBe(413);
+  expect(delivery.schedule).not.toHaveBeenCalled();
+  const posted = await json(await upload('t1', CLASSES.a));
+  expect(posted).toMatchObject({ status: 201, body: { file: { name: 'notes.txt', size_bytes: 5 } } });
+  expect(posted.body.file).not.toHaveProperty('content_base64');
+  expect(db.rows.class_files[0].content_base64).toBe('aGVsbG8=');
+  expect(delivery.schedule).toHaveBeenCalledExactlyOnceWith(USERS.t1.id, [{
+    classId: CLASSES.a, postId: posted.body.file.id, category: 'file',
+  }]);
+});
+
 describe('assigning a set from its page', () => {
+  it('schedules only new posts and supplies their saved IDs', async () => {
+    db.rows.assignments.push({ id: fakeUuid(), class_id: CLASSES.a, set_id: SETS.bio });
+    const response = await assign('t1', SETS.bio, { classIds: [CLASSES.a, CLASSES.b], category: 'quiz' });
+    expect(response.status).toBe(201);
+    const newPost = rows().find((row) => row.class_id === CLASSES.b);
+    expect(delivery.schedule).toHaveBeenCalledWith(USERS.t1.id, [{ classId: CLASSES.b, postId: newPost?.id, category: 'quiz' }]);
+  });
+
   it('shows the teacher\'s classes and which already have the set', async () => {
     db.rows.assignments.push({ id: fakeUuid(), class_id: CLASSES.a, set_id: SETS.bio, due_at: inDays(3), created_at: NOW.toISOString() });
     const res = await view('t1', SETS.bio);
@@ -102,6 +139,58 @@ describe('assigning a set from its page', () => {
     ]);
   });
 
+  it('records quizzes for class credit and keeps learning-material practice private', async () => {
+    const classes = { classIds: [CLASSES.a] };
+    expect((await assign('t1', SETS.bio, { ...classes, category: 'quiz', dueAt: inDays(5) })).status).toBe(201);
+    expect((await assign('t1', SETS.net, { ...classes, category: 'material', dueAt: inDays(5) })).status).toBe(400);
+    expect((await assign('t1', SETS.net, { ...classes, category: 'material' })).status).toBe(201);
+    const [quiz, material] = rows();
+    expect(await resolveAssignment(USERS.stu.id, SETS.bio, quiz.id)).toBe(quiz.id);
+    expect(await resolveAssignment(USERS.stu.id, SETS.net, material.id)).toBeNull();
+
+    const path = ctx({ id: CLASSES.a, assignmentId: quiz.id as string });
+    expect(await json(await classAssignment.PATCH(req('PATCH', 't1', { category: 'material' }), path)))
+      .toEqual({ status: 200, body: { category: 'material', dueAt: null } });
+    expect(await resolveAssignment(USERS.stu.id, SETS.bio, quiz.id)).toBeNull();
+  });
+
+  it('lets only the class teacher change source sharing for a posted quiz', async () => {
+    const created = await assign('t1', SETS.bio, { classIds: [CLASSES.a], category: 'quiz', allowSourceMaterial: true });
+    expect(created.status).toBe(201);
+    expect(rows()[0].allow_source_material).toBe(true);
+    const path = ctx({ id: CLASSES.a, assignmentId: rows()[0].id as string });
+    expect((await classAssignment.PATCH(req('PATCH', 't2', { allowSourceMaterial: false }), path)).status).toBe(404);
+    expect((await classAssignment.PATCH(req('PATCH', 't1', { allowSourceMaterial: 'false' }), path)).status).toBe(400);
+    expect(await json(await classAssignment.PATCH(req('PATCH', 't1', { allowSourceMaterial: false }), path)))
+      .toEqual({ status: 200, body: { allowSourceMaterial: false } });
+    expect(rows()[0].allow_source_material).toBe(false);
+  });
+
+  it('stores and updates navigation per assessment and exposes it to students in that class', async () => {
+    expect((await assign('t1', SETS.bio, { classIds: [CLASSES.a], category: 'quiz', allowBack: false })).status).toBe(201);
+    expect((await assign('t1', SETS.bio, { classIds: [CLASSES.b], category: 'quiz' })).status).toBe(201);
+    const [restricted, defaultQuiz] = rows();
+    expect([restricted.allow_back, defaultQuiz.allow_back]).toEqual([false, true]);
+    const path = ctx({ id: CLASSES.a, assignmentId: restricted.id as string });
+    const patch = (token: Token, body: unknown) => classAssignment.PATCH(req('PATCH', token, body), path);
+
+    expect((await patch('stu', { allowBack: true })).status).toBe(403);
+    expect((await patch('t2', { allowBack: true })).status).toBe(404);
+    expect((await classAssignment.PATCH(req('PATCH', 't1', { allowBack: true }), ctx({ id: CLASSES.b, assignmentId: restricted.id as string }))).status).toBe(404);
+    expect((await patch('t1', { allowBack: 'true' })).status).toBe(400);
+    expect((await patch('t1', { allowBack: true, allowSourceMaterial: true })).status).toBe(400);
+    const studentQuiz = async () => (await json(await studentClasses.GET(req('GET', 'stu')))).body.classes[0].assignments[0];
+    expect(await studentQuiz()).toMatchObject({ id: restricted.id, allowBack: false });
+
+    expect((await patch('t1', { category: 'material' })).status).toBe(200);
+    expect((await patch('t1', { allowBack: true })).status).toBe(404);
+    expect(await studentQuiz()).toMatchObject({ category: 'material', allowBack: true });
+    expect((await patch('t1', { category: 'quiz' })).status).toBe(200);
+    expect(await studentQuiz()).toMatchObject({ category: 'quiz', allowBack: false });
+    expect(await json(await patch('t1', { allowBack: true }))).toEqual({ status: 200, body: { allowBack: true } });
+    expect(await studentQuiz()).toMatchObject({ allowBack: true });
+  });
+
   it('leaves a class that already has the set as it is', async () => {
     await assign('t1', SETS.bio, { classIds: [CLASSES.a], dueAt: inDays(2) });
     const res = await assign('t1', SETS.bio, { classIds: [CLASSES.a, CLASSES.b], dueAt: null });
@@ -115,6 +204,8 @@ describe('assigning a set from its page', () => {
     ['a due date in the past', { classIds: [CLASSES.a], dueAt: inDays(-1) }, 'That due date has already passed.'],
     ['a due date 3 years out', { classIds: [CLASSES.a], dueAt: inDays(3 * 366) }, 'Pick a due date within the next 2 years.'],
     ['an invalid due date', { classIds: [CLASSES.a], dueAt: 'tomorrow' }, 'Pick a valid due date.'],
+    ['an invalid navigation setting', { classIds: [CLASSES.a], allowBack: 'false' }, 'Choose whether students can go back.'],
+    ['restricted navigation for a learning material', { classIds: [CLASSES.a], category: 'material', allowBack: false }, 'Learning materials always allow going back.'],
   ])('rejects %s (400)', async (_label, body, error) => {
     expect(await assign('t1', SETS.bio, body)).toEqual({ status: 400, body: { error } });
     expect(rows()).toEqual([]);
@@ -189,7 +280,7 @@ describe('what students see', () => {
     const res = await json(await studentClasses.GET(req('GET', 'stu')));
     expect(res.body.classes).toHaveLength(1);
     expect(res.body.classes[0].assignments).toEqual([
-      { id: expect.any(String), setId: SETS.bio, setTitle: 'Photosynthesis', studyType: 'flashcard', dueAt: inDays(2), createdAt: NOW.toISOString(), myProgress: null },
+      { id: expect.any(String), setId: SETS.bio, setTitle: 'Photosynthesis', studyType: 'flashcard', category: 'assignment', allowBack: true, dueAt: inDays(2), createdAt: NOW.toISOString(), myProgress: null },
     ]);
     const outsider = await json(await studentClasses.GET(req('GET', 'out')));
     expect(outsider.body.classes).toEqual([]);

@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import GenerationOutcome from '@/components/make/GenerationOutcome';
 import CardBox from './CardBox';
 import LibraryCard from './LibraryCard';
 import PageTurn from './PageTurn';
@@ -16,6 +17,7 @@ export default function Desk({ children }: { children: ReactNode }) {
         <CardBox />
         <LibraryCard />
       </header>
+      <GenerationOutcome />
       <div className="flex flex-1 flex-col px-2 pb-6 pt-5 sm:px-6 sm:pb-10 sm:pt-7">
         <PageTurn className="desk-sheet sheet mx-auto flex w-full max-w-5xl flex-1 flex-col rounded-md text-foreground">
           {children}
