@@ -231,6 +231,14 @@ score and report the same way (`components/study/logic.ts`, moved out of
   saved), and *Review Again* or *Try Again* starts the whole deck over.
 - **The pencil** (`components/desk/Pencil.tsx`) opens the card editor. The set page
   passes `onEdit` only to the set's owner. The quiz desk has the same pencil.
+- **How to study** (`components/study/StudyHelp.tsx`). A **?** after the progress line
+  (`DeskHeader`'s `help`, outside its live region) opens a guide under it: for flashcards,
+  Flip, Type and Match (the one in use is marked *(now)*), the piles, *← Previous*, *Read
+  aloud*, full screen and the keyboard shortcuts; for quizzes, answering, the typed Part III
+  of a mixed quiz and *Try the wrong ones again*. It says "tap" in the phone layout and
+  leaves out *View* and *← Previous* on forward-only desks. It's a disclosure
+  (`aria-expanded`), not a dialog, so the desk stays usable; Escape (focus back on the
+  **?**) or a click outside closes it. The quiz desk has it too.
 - **Placing the cards** (`components/desk/useDeskLayout.ts`). The page lays the desk out
   with ordinary CSS and marks empty slots for the deck, the middle card and the piles.
   The hook measures the slots (with a `ResizeObserver`, and again when the mode or the

@@ -5,8 +5,21 @@ Notable changes to FlashForge, newest first. Issue and PR numbers refer to
 
 ## Unreleased (on `dev`, not on the live site yet)
 
-Changes merged into `dev` after the 2026-12-10 release go here, and reach the live site
-with the next release of `dev` to `main`.
+Changes merged into `dev` after the second 2026-12-10 release go here, and reach the live
+site with the next release of `dev` to `main`.
+
+## 2026-12-10, second release
+
+Released to the live site on 2026-12-10 (PR #226), after #224 the same day. No database
+changes.
+
+### Added
+
+- **How to study, on the desk (#225).** A small **?** beside *Card 3 of 10* (or *Question 3 of
+  10*) opens a short guide: how to flip a card and sort it onto a pile (or press → and ←),
+  how Type and Match work, what *View*, *← Previous* and *Read aloud* do, and the keyboard
+  shortcuts. Quizzes get their own version. It says "tap" on a phone, leaves out what a
+  forward-only assignment doesn't have, and closes with Escape or a click outside.
 
 ## 2026-12-10
 

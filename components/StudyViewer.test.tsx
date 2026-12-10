@@ -1350,3 +1350,19 @@ describe('follow-ups to streaming Match and card clicks (#204, #205)', () => {
     expect(focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
   });
 });
+
+describe('the "?" above the desk', () => {
+  it('explains the way in use on the flashcard desk and the quiz desk', () => {
+    const desk = render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+    fireEvent.click(screen.getByRole('button', { name: 'How to study' }));
+    const panel = screen.getByRole('region', { name: 'How to study flashcards' });
+    expect(within(panel).getByRole('heading', { name: 'Flip (now)' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Type' }));
+    expect(within(panel).getByRole('heading', { name: 'Type (now)' })).toBeTruthy();
+    desk.unmount();
+
+    render(<StudyViewer title="Networking" studyType="multiple_choice" cards={MC_CARDS} />);
+    fireEvent.click(screen.getByRole('button', { name: 'How to study' }));
+    expect(screen.getByRole('region', { name: 'How to study a quiz' }).textContent).toContain('Right or Wrong pile');
+  });
+});
