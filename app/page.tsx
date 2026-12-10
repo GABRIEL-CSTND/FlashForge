@@ -363,37 +363,41 @@ export default function UploadPage() {
 
     setSaveStatus('saving');
 
-    const { data: sessionData } = await supabase.auth.getSession();
-    const token = sessionData.session?.access_token;
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+      const token = sessionData.session?.access_token;
 
-    const res = await fetch('/api/save-set', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({
-        title: result.title,
-        sourceFilename: result.sourceFilename,
-        studyType: result.studyType,
-        items: result.items,
-        historyId: result.historyId ?? null,
-      }),
-    });
+      const res = await fetch('/api/save-set', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          title: result.title,
+          sourceFilename: result.sourceFilename,
+          studyType: result.studyType,
+          items: result.items,
+          historyId: result.historyId ?? null,
+        }),
+      });
 
-    const body = await res.json().catch(() => ({}));
+      const body = await res.json().catch(() => ({}));
 
-    if (!res.ok) {
+      if (!res.ok) {
+        setSaveStatus('error');
+        return;
+      }
+
+      // Hold on to it (a guide brought back after signing in, too) so the page
+      // shows Saved until the set page opens.
+      setGenerated(result);
+      keepPendingGuide(null);
+      setSaveStatus('saved');
+      router.push(`/sets/${body.id}`);
+    } catch {
       setSaveStatus('error');
-      return;
     }
-
-    // Hold on to it (a guide brought back after signing in, too) so the page
-    // shows Saved until the set page opens.
-    setGenerated(result);
-    keepPendingGuide(null);
-    setSaveStatus('saved');
-    router.push(`/sets/${body.id}`);
   };
 
   // The study guide is rendered on this same page, so exiting means clearing it
@@ -498,7 +502,7 @@ export default function UploadPage() {
             {saveStatus === 'saving' ? 'Saving...' : 'Save this study guide'}
           </button>
         )}
-        {saveStatus === 'error' && <p className="text-xs text-pencil">Failed to save. Try again.</p>}
+        {saveStatus === 'error' && <p role="alert" className="text-xs text-pencil">Failed to save. Try again.</p>}
       </div>
     );
     // On the finish screen, if the student got through every card written so far.

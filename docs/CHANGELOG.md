@@ -52,6 +52,11 @@ with the next release of `dev` to `main`.
   roving `tabIndex` and `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard switching with
   focus movement to `CardEditor` tabs, and added `aria-label`, `aria-invalid`,
   `aria-describedby`, and `role="alert"` error announcements to the set rename input.
+- **Save Set and Open Room error recovery (#202).** Wrapped `handleSave` on `/` and
+  `host()` on `/play` in `try/catch` so network or room-claim failures re-enable the
+  buttons and show an accessible error message instead of staying stuck on `"Saving..."`
+  or `"Opening a room…"`, while keeping `"Opening a room…"` disabled during navigation
+  after a successful claim.
 - **Upgraded Next.js to 16.5.1 (#194):** upgraded `next` and `eslint-config-next` from
   16.4.6 to 16.5.1 so Chrome's hidden-document `ViewTransition` skip reason is treated as
   an expected skip instead of triggering a global recoverable error (React #38034), while
