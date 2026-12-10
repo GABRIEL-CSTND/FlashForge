@@ -245,10 +245,13 @@ score and report the same way (`components/study/logic.ts`, moved out of
   `aria-hidden` paper with no words on it. Long clues and terms get smaller type, and the
   card scrolls if they still don't fit.
 - **Accessibility.** The flip button is the slot under the middle card, so it stays in
-  place from card to card and focus is never lost. Progress (*Card 3 of 10*) and the pile
-  counts are in a live region. Focus moves to *Next card* after a typed answer is
-  checked, and to the finish note at the end. Controls are at least 44 px. With
-  `prefers-reduced-motion`, cards jump to their place and only fade.
+  place from card to card and focus is never lost. In Flip mode the middle card itself
+  takes the pointer, so long text scrolls with the mouse wheel, and clicking it flips the
+  card and focuses the flip button without drawing the keyboard focus ring (#205).
+  Progress (*Card 3 of 10*) and the pile counts are in a live region. Focus moves to
+  *Next card* after a typed answer is checked, and to the finish note at the end.
+  Controls are at least 44 px. With `prefers-reduced-motion`, cards jump to their place
+  and only fade.
 
 ### Quizzes on the desk (desk redesign, phase 4)
 
@@ -849,7 +852,8 @@ them, which is off unless turned on.
     signed-in user who is still a default student with an empty `role_chosen_at`. That
     includes existing users on their next visit. It sits on top of the current page
     instead of navigating, so a save that's finishing after the Google redirect keeps
-    running.
+    running. It is a native modal (`components/ModalDialog.tsx`) that Escape can't
+    close, and Tab stays inside it; the two role choices are one tab stop (#208).
   - `POST /api/profile/role` accepts only `student` or `teacher`, and only once. It
     updates the row only `where role = 'student' and role_chosen_at is null`, so it can't
     overwrite a role an admin assigned, and two parallel requests can't both succeed. If
@@ -1171,6 +1175,10 @@ live database's keys were checked on 2026-11-14: they match the migrations.
 
 - **Match** splits the set into rounds of up to 5 cards, as evenly as possible
   (`matchRounds()` in `lib/study-types.ts`): 12 cards are 4 + 4 + 4, never 5 + 5 + 2.
+- While the AI is still writing the set, rounds already played and the one on the desk
+  keep their cards; only the cards after them are split again as new ones arrive
+  (`extendMatchRounds()` in `components/study/FlashcardDesk.tsx`, #204). In Missed it
+  practice the split counts the practice cards, not the whole set.
 - Each round lays its clues out as paper slips with its terms beside them (shuffled, and
   never in the clues' order); on a phone the terms sit in two columns above the clues
   (`components/study/MatchBoard.tsx`). The student picks a clue and then a term, or a

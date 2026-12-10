@@ -50,7 +50,14 @@ export default function ModalDialog({
 
   function containTab(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
-    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(focusable)].filter(isTabStop);
+    const dialog = event.currentTarget;
+    // A radio group is one tab stop: once one of its radios is checked, Tab only
+    // stops on that one.
+    const checked = [...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]:checked')];
+    const items = [...dialog.querySelectorAll<HTMLElement>(focusable)]
+      .filter(isTabStop)
+      .filter((item) => !(item instanceof HTMLInputElement && item.type === 'radio' && !item.checked
+        && item.name !== '' && checked.some((radio) => radio.name === item.name)));
     const active = document.activeElement;
     const first = items[0];
     const last = items.at(-1);

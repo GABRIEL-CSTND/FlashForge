@@ -1321,3 +1321,32 @@ describe('Flip scrolling and Match missed-card focus (#205)', () => {
     expect(document.activeElement).toBe(firstSlip);
   });
 });
+
+describe('follow-ups to streaming Match and card clicks (#204, #205)', () => {
+  it('counts Missed-it practice rounds from the practice cards while new cards arrive', () => {
+    const words = ['Ant', 'Bee', 'Cat', 'Dog', 'Eel', 'Fox', 'Gnu', 'Hen', 'Ibis', 'Jay'];
+    const ten = words.map((w, i) => ({ id: `z${i}`, question: `${w} clue`, answer: `${w} term` }));
+    const round = () => document.body.textContent?.match(/Round [0-9]+ of [0-9]+/)?.[0];
+    const view = render(<StudyViewer title="Zoo" studyType="flashcard" cards={ten.slice(0, 5)} expected={10} />);
+    click('Match');
+    pair('Ant clue', 'Bee term');
+    pair('Bee clue', 'Ant term');
+    for (const w of ['Cat', 'Dog', 'Eel']) pair(`${w} clue`, `${w} term`);
+    click('Submit Answers');
+    click('See results →');
+    click('Study the 2 missed cards again');
+    expect(round()).toBe('Round 1 of 1');
+
+    // Five more cards arrive: the 2 practice cards stay a round, then the 5 new ones.
+    view.rerender(<StudyViewer title="Zoo" studyType="flashcard" cards={ten} expected={10} />);
+    expect(round()).toBe('Round 1 of 2');
+  });
+
+  it('focuses the flip button without the keyboard focus ring when the card is clicked', () => {
+    render(<StudyViewer title="Photosynthesis" studyType="flashcard" cards={FLASH_CARDS} />);
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    fireEvent.click(screen.getByText('Fluid inside the chloroplast'));
+    expect(screen.getByRole('button', { name: 'Flip back' })).toBeTruthy();
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true, focusVisible: false });
+  });
+});
