@@ -11,6 +11,7 @@ import { cardSpeech, isCorrect, reportAnswer, sameTerm, type CardAnswer, type Fl
 import MatchBoard from './MatchBoard';
 import PileModal from './PileModal';
 import SourceNote from './SourceNote';
+import StudyHelp from './StudyHelp';
 import StudyTools from './StudyTools';
 import TypedForm from './TypedForm';
 import { DeskHeader, PreviousCardButton, TypedVerdictLine } from './parts';
@@ -695,7 +696,8 @@ export default function FlashcardDesk({
     : roundIndex >= 0
       ? `Round ${roundIndex + 1} of ${rounds.length}`
       : `${reviewing ? 'Reviewing card' : 'Card'} ${shownPos + 1} of ${Math.max(deck.order.length, expected ?? 0)}`;
-  const header = <DeskHeader onExit={onExit} progress={progress} tally={`. Got it ${got}, Missed it ${missed}.`} forwardOnly={!allowBack} />;
+  const help = <StudyHelp topic={{ desk: 'flashcards', mode }} kind={kind} allowBack={allowBack} speech={speechAvailable} />;
+  const header = <DeskHeader onExit={onExit} progress={progress} tally={`. Got it ${got}, Missed it ${missed}.`} forwardOnly={!allowBack} help={help} />;
 
   const toGo = deck.order.length - deck.pos;
   const label = (
